@@ -162,56 +162,67 @@ def write_pck(path,target,changes):
             f.seek(row['position']);f.write(struct.pack('<QQ',offset-row['base'],len(data)));f.write(hashlib.md5(data).digest())
 
 def h5_download(url,target,progress):
-    import requests
+    from concurrent.futures import ThreadPoolExecutor
+    from h5_discovery import Discovery
+    import requests, threading
     start=urlsplit(url)
     if start.scheme not in ('http','https') or start.username or start.password:raise ValueError('请输入 HTTP 或 HTTPS 的 H5 链接')
-    base=urljoin(url,'.');queue=deque([url]);seen=set();downloaded={};failed=[];total=0
-    textual={'.html','.htm','.js','.mjs','.css','.json','.atlas','.fnt','.xml','.manifest'}
+    base=urljoin(url,'.');base_path=unquote(urlsplit(base).path)
+    queue=deque();seen=set();scheduled=set();downloaded={};failed=[];total=0
+    discovery=Discovery();local=threading.local();deadline=time.monotonic()+600
     def enqueue(value,context):
         value=value.replace('\\/','/').strip().strip('"\'')
         if not value or value.startswith(('data:','blob:','javascript:','#')):return
-        link=urljoin(context,value);parts=urlsplit(link)
-        link=parts._replace(fragment='').geturl()
-        if parts.netloc==start.netloc and link.startswith(base) and link not in seen:queue.append(link)
-    session=requests.Session();deadline=time.monotonic()+240
-    while queue:
-        if time.monotonic()>deadline:failed.append({'url':'剩余 '+str(len(queue))+' 个候选','error':'达到本次 240 秒采集时限'});break
-        current=queue.popleft()
-        if current in seen:continue
-        seen.add(current)
-        if len(seen)>9000:failed.append({'url':current,'error':'达到 9000 个请求上限'});break
-        try:
-            response=session.get(current,timeout=18,stream=True,allow_redirects=False)
+        link=urljoin(base,value[3:]) if value.startswith('/@/') else urljoin(context,value)
+        parts=urlsplit(link);link=parts._replace(fragment='').geturl()
+        path=unquote(parts.path)
+        if parts.scheme!=start.scheme or parts.netloc!=start.netloc or not path.startswith(base_path) or parts.username or parts.password:
+            if len(discovery.excluded)<1000:discovery.excluded.add(parts.scheme+'://'+parts.netloc+parts.path)
+            return
+        try:safe(path[len(base_path):] or 'index.html')
+        except ValueError:return
+        if link not in scheduled:
+            scheduled.add(link);queue.append(link)
+    def fetch(current):
+        if not hasattr(local,'session'):local.session=requests.Session()
+        with local.session.get(current,timeout=(8,18),stream=True,allow_redirects=False) as response:
             response.raise_for_status()
             if 300<=response.status_code<400:raise ValueError('重定向未自动跟随')
-            rel=unquote(urlsplit(current).path[len(urlsplit(base).path):]) or 'index.html';safe(rel)
-            # Queries may identify different files, so never silently replace a conflicting response.
-            if rel in downloaded and downloaded[rel]!=current:raise ValueError('相同路径存在不同查询版本')
             data=bytearray()
             for chunk in response.iter_content(65536):
                 data.extend(chunk)
-                if len(data)>32*1024*1024 or total+len(data)>LIMIT:raise ValueError('达到资源体积上限')
-            total+=len(data);p=target/rel;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(data);downloaded[rel]=current
-            if p.suffix.lower() in textual:
-                text=data.decode('utf8','replace')
-                for found in re.finditer(r'''["']([^"'\s<>]{1,600}\.(?:js|mjs|css|json|png|jpg|jpeg|webp|wasm|bin|data|unityweb|bundle|atlas|mp3|ogg|wav|mp4|ttf|woff2?|fnt|xml|plist|pvr|ktx)(?:\?[^"'\s<>]*)?)["']''',text,re.I):enqueue(found.group(1),current)
-                for found in re.finditer(r'url\(\s*["\']?([^\s\)"\']+)',text):enqueue(found.group(1),current)
-                # Creator bundle configurations enumerate native image UUIDs and filename hashes.
-                if p.suffix.lower()=='.json':
+                if len(data)>32*1024*1024:raise ValueError('单资源超过 32 MB')
+            return bytes(data)
+    enqueue(url,url)
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        while queue:
+            if time.monotonic()>deadline:failed.append({'url':'remaining','error':'达到本次 600 秒采集时限，剩余 '+str(len(queue))+' 项'});break
+            batch=[]
+            while queue and len(batch)<6 and len(seen)<9000:
+                current=queue.popleft();seen.add(current);batch.append((current,pool.submit(fetch,current)))
+            if not batch:failed.append({'url':'remaining','error':'达到 9000 个请求上限'});break
+            exhausted=False
+            for current,future in batch:
+                try:
+                    data=future.result()
+                    rel=safe(unquote(urlsplit(current).path)[len(base_path):] or 'index.html')
+                    if rel in downloaded and downloaded[rel]!=current:raise ValueError('相同路径存在不同查询版本')
+                    if total+len(data)>LIMIT:exhausted=True;raise ValueError('达到 160 MB 采集体积上限')
+                    total+=len(data);p=target/rel;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(data);downloaded[rel]=current
                     try:
-                        cfg=json.loads(text);versions=cfg.get('versions',{}).get('native',[]);uuids=cfg.get('uuids',[])
-                        for index in range(0,len(versions)-1,2):
-                            key,revision=versions[index:index+2];uid=uuids[key] if isinstance(key,int) and key<len(uuids) else key
-                            uid=expand_uuid(uid)
-                            if re.fullmatch(r'[a-f0-9-]{36}',str(uid)):
-                                native=cfg.get('nativeBase','native').strip('/')+'/'
-                                for extension in ['png','webp']:enqueue(native+uid[:2]+'/'+uid+'.'+str(revision)+'.'+extension,current)
-                    except (ValueError,AttributeError,TypeError):pass
-            progress('H5 已下载 '+str(len(downloaded))+' 个文件')
-        except Exception as error:failed.append({'url':current,'error':str(error)[:180]})
+                        for ref in discovery.consume(rel,data):enqueue(ref,current)
+                    except (ValueError,TypeError,KeyError,IndexError,RecursionError) as error:
+                        discovery.diagnostics.append({'path':rel,'reason':str(error)[:180]})
+                    progress('H5 已下载 '+str(len(downloaded))+' 项 · 分包 '+str(len(discovery.bundles))+' · 配置表 '+str(len(discovery.tables)))
+                except Exception as error:
+                    rel=unquote(urlsplit(current).path)[len(base_path):]
+                    if rel in discovery.alternatives:enqueue('/@/'+discovery.alternatives[rel],current)
+                    failed.append({'url':current,'error':str(error)[:180]})
+            if exhausted:break
     if not downloaded:raise ValueError('H5 没有可下载文件，请检查链接与网络')
     return {'base':base,'downloaded':len(downloaded),'failed':failed,'complete':False,
-        'note':'仅覆盖静态可发现引用。运行时拼接、登录后和未触发的资源需要补充抓取记录。'}
+        'excluded':sorted(discovery.excluded),'diagnostics':discovery.diagnostics,
+        'note':'已追踪静态引用、Cocos 发布设置及全部可发现分包。以覆盖报告核对遗漏，未确认逐关运行及动态资源。'}
 
 def expand_uuid(raw):
     raw=str(raw).split('@')[0]
@@ -339,12 +350,40 @@ def scan(request):
         'name':str(request.get('name') or (source.stem if source else urlsplit(request['url']).netloc))[:64],'entry':entry,'engines':engines,'maps':maps,'preview':preview,
         'warnings':warnings,'unresolved':unsupported,'web':web,'stats':{'files':len(inventory),'images':len(rows),'imageBytes':bytesUsed,'unresolved':len(unsupported)},
         'exportKind':kind,'runtimeVerified':False}
+    # A recovered preview package and a complete published game are different inputs.
+    # Inventory published manifests and tables for local folders as well as downloaded H5.
+    from h5_discovery import Discovery, ANALYSIS_EXTS
+    discovery=Discovery();analysis=job/'analysis';analysis.mkdir(exist_ok=True)
+    for rel,path in inventory:
+        if path.suffix.lower() not in ANALYSIS_EXTS or path.stat().st_size>IMAGE_LIMIT:continue
+        try:discovery.consume(rel,path.read_bytes())
+        except (ValueError,TypeError,KeyError,IndexError,RecursionError) as error:
+            discovery.diagnostics.append({'path':rel,'reason':str(error)[:180]})
+    if web:
+        discovery.excluded.update(web.get('excluded',[]));discovery.diagnostics.extend(web.get('diagnostics',[]))
+    details=discovery.report((rel for rel,_ in inventory),analysis)
+    details['coverage']['downloadFailures']=web.get('failed',[]) if web else []
+    if details['bundles']:
+        engine('Cocos Creator',details['settings'][0] if details['settings'] else details['bundles'][0]['config'])
+        names={path:record for record in details['assets'] for path in record.get('nativeFiles',[]) if record.get('path')}
+        for row in rows:
+            record=names.get(row['local'])
+            if record:row.update({'label':record['path'],'source':'Cocos · '+record['bundle']})
+    dump(analysis/'discovery.json',details)
+    level_tables=[t for t in details['tables'] if t['classification']=='level-data']
+    result['discovery']={'bundles':len(details['bundles']),'tables':details['tables'],
+        'binaryDocuments':len(details['binaryDocuments']),
+        'levelTables':len(level_tables),'levelRows':sum(t['rows'] for t in level_tables),
+        'coverage':details['coverage'],'note':details['note']}
+    if not details['bundles'] and any(name=='workstation.art.json' for name,_ in inventory):
+        warnings.append('当前输入含工作台预览清单，但没有 Cocos 发布分包配置；无法从展示包推导完整关卡。请提供原 H5 链接或完整发布目录。')
     public={k:v for k,v in result.items() if k not in ('root','maps','preview','sourceSHA256')}
     manifest={'version':2,'kind':'local-assets','base':'','rows':rows,'elementGroups':[]}
     with ZipFile(job/'import.zip','w',ZIP_DEFLATED) as z:
         for rel,path in preview.items():z.write(path,rel)
         z.writestr('workstation.art.json',json.dumps(manifest,ensure_ascii=False))
         z.writestr('workstation.intake.json',json.dumps(public,ensure_ascii=False))
+        z.writestr('workstation.discovery.json',json.dumps(details,ensure_ascii=False))
     if (job/'import.zip').stat().st_size>LIMIT:raise ValueError('工作台导入包超过 160 MB，请选择资源子目录')
     dump(job/'source.json',result);dump(job/'report.json',public);progress('解析完成')
     return public
@@ -440,7 +479,7 @@ def export(request):
 def main():
     request=json.load(sys.stdin)
     if request['action']=='status':
-        return {'python':sys.version.split()[0],**{m:bool(find_spec(m)) for m in ['PIL','UnityPy','py7zr','pefile','requests']}}
+        return {'python':sys.version.split()[0],**{m:bool(find_spec(m)) for m in ['PIL','UnityPy','py7zr','pefile','requests','msgpack']}}
     if Image is None:raise RuntimeError('缺少 Pillow，请在项目目录运行 node setup-deps.cjs --project-dir .')
     if request['action']=='scan':return scan(request)
     if request['action']=='export':return export(request)

@@ -31,8 +31,8 @@ export async function readFiles(files){
     if(inventory.has(path))throw Error('存在同名文件，请改为导入文件夹');
     if(inventory.size>=100000)throw Error('工程目录超过 10 万项，请选择资源子目录');
     inventory.add(path);
-    if(['workstation.art.json','workstation.intake.json','workstation.element-regions.json'].includes(path)&&size>6000000)throw Error('美术清单过大');
-    if(!allowed.test(path)&&!['workstation.art.json','workstation.intake.json','workstation.element-regions.json'].includes(path)){
+    if(['workstation.art.json','workstation.intake.json','workstation.element-regions.json','workstation.discovery.json'].includes(path)&&size>6000000)throw Error('美术清单过大');
+    if(!allowed.test(path)&&!['workstation.art.json','workstation.intake.json','workstation.element-regions.json','workstation.discovery.json'].includes(path)){
       if(/\.unity$/i.test(path)&&size<=16*1024*1024&&probeBytes+size<=24*1024*1024){probeBytes+=size;return true}
       if(!probeRE.test(path)||size>2*1024*1024||probeBytes+size>24*1024*1024||probes>=3000)return false;
       probeBytes+=size;probes++;
@@ -95,7 +95,7 @@ export async function indexProject(files){
     else if(probeRE.test(p)){
       const canRender=inspectText(p,await blob.slice(0,layoutRE.test(p)||/\.unity$/i.test(p)?blob.size:262144).text(),scan.add);
       if(canRender&&layoutRE.test(p))layouts.push(p);
-      if(!allowed.test(p)&&!['workstation.art.json','workstation.intake.json'].includes(p))files.delete(p);
+      if(!allowed.test(p)&&!['workstation.art.json','workstation.intake.json','workstation.discovery.json'].includes(p))files.delete(p);
     }
   }
   const atlas=await atlasIndex(files,warnings);

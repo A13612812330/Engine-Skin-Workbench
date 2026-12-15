@@ -94,6 +94,11 @@ module.exports=function intake(send){
         finally{upload.busy--}
         return send(res,200,{uploaded:true});
       }
+      const analysisMatch=pathname.match(/^\/api\/intake\/jobs\/([a-f0-9]{32})\/analysis\/(discovery\.json|tables\/[a-f0-9]{20}\.json)$/);
+      if(analysisMatch&&req.method==='GET'){
+        const [,id,relative]=analysisMatch,dir=directory(id);
+        return file(res,path.join(dir,'analysis',relative),'application/json; charset=utf-8');
+      }
       if(pathname==='/api/intake/upload'&&req.method==='POST'){
         if(running.size>=2)throw Error('已有两项任务，请稍后上传');
         const name=decodeURIComponent(req.headers['x-file-name']||'');

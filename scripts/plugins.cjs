@@ -4,7 +4,7 @@ const crypto=require('node:crypto');
 
 // Explicit registration only. Imported projects never supply executable plugins.
 const plugins=[
-  ['intake','本机多引擎解析','H5 采集、目录、APK、EXE 静态资源、Unity 纹理、ASAR 与 PCK 的来源映射和副本导出','workstation-import',['intake.cjs','intake-worker.py','python-runtime.cjs','requirements-intake.txt','public/asset-tools.js']],
+  ['intake','本机多引擎解析','H5 分包与关卡配置采集、目录、APK、EXE 静态资源、Unity 纹理、ASAR 与 PCK 的来源映射和副本导出','workstation-import',['intake.cjs','intake-worker.py','h5_discovery.py','python-runtime.cjs','requirements-intake.txt','public/asset-tools.js']],
   ['detect','多引擎识别','按文件路径和内容识别引擎、UI 框架和资源类型','workstation-import',['public/plugins/detect.js']],
   ['atlas','libGDX 图集','识别 .atlas / .pack、按页预览、分离区域并生成可编辑图层','workstation-import',['public/plugins/atlas.js']],
   ['egret','Egret 白鹭','EXML 皮肤、状态和属性编辑','workstation-import',

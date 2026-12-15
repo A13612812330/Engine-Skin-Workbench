@@ -1,7 +1,7 @@
 export const assetDialogs=`
 <dialog id="eng-intake" class="asset-dialog" aria-labelledby="eng-intake-title">
  <header><b id="eng-intake-title">本机解析与 H5 采集</b><button id="eng-intake-close">关闭</button></header>
- <p>输入本机目录、游戏包路径或 H5 链接。解析保留原文件，导入可编辑美术资源和来源映射。</p>
+ <p>输入本机目录、游戏包路径或原始 H5 链接。自动追踪可发现的 Cocos 分包，读取配置表及关卡数据，并报告缺失资源。展示用截图包不等于完整游戏。</p>
  <form id="eng-intake-form"><input id="eng-intake-path" required placeholder="D:\\游戏目录、APK / EXE / ASAR / PCK 路径，或 https://…" aria-label="来源路径或链接"><button id="eng-intake-start" class="sv-primary">开始解析</button></form>
  <div class="sv-row"><button id="eng-intake-upload">选择包文件</button><input id="eng-intake-file" type="file" hidden accept=".zip,.apk,.aab,.love,.jar,.exe,.asar,.pck,.assets,.bundle,.unity3d,.unityweb"><button id="eng-intake-cancel" disabled>停止解析</button></div>
  <small id="eng-intake-deps"></small><p id="eng-intake-progress" role="status"></p><div id="eng-intake-report"></div>
@@ -121,6 +121,27 @@ export function assetTools({$,owner,actions,current,context,readOriginal,importP
   host.append(node('small',report.engines.map(e=>e.name+'（'+e.evidence+'）').join('、')||'通用美术资源'));
   for(const warning of report.warnings||[])host.append(node('p',warning));
   if(report.web)host.append(node('p','H5 静态采集已下载 '+report.web.downloaded+' 项，失败候选 '+report.web.failed.length+' 项。运行时动态资源仍需核对，完整离线运行尚未确认。'));
+  if(report.discovery){
+   const discovery=report.discovery,coverage=discovery.coverage;
+   host.append(node('b','深度解析：'+discovery.bundles+' 个分包 · '+discovery.tables.length+' 张配置表 · '+discovery.levelTables+' 张关卡候选表'));
+   host.append(node('p','清单文件 '+coverage.availableFiles+' / '+coverage.expectedFiles+' 项已采集；缺少 '+coverage.missingFiles.length+' 项，原生格式待确认 '+coverage.unresolvedNative.length+' 项；已读取 '+(discovery.binaryDocuments||0)+' 个 CCON 二进制文档。'));
+   host.append(node('p',discovery.note));
+   const download=node('button','下载完整采集报告');download.onclick=wrap(async()=>actions.download(await(await api('jobs/'+report.id+'/analysis/discovery.json')).blob(),'采集覆盖报告.json'));host.append(download);
+   if(coverage.missingBundles?.length)host.append(node('p','缺少分包：'+coverage.missingBundles.join('、')));
+   const missing=node('details');missing.append(node('summary','查看缺失文件与未确定格式'),node('pre',[...coverage.missingFiles,...coverage.unresolvedNative.map(r=>(r.path||r.uuid)+' · '+r.reason),...(coverage.excluded||[]),...(coverage.downloadFailures||[]).map(r=>r.url+' · '+r.error)].join('\n')||'没有已知缺失；尚未验证全部运行状态'));host.append(missing);
+   for(const table of discovery.tables){
+    const detail=node('details'),title=node('summary',table.name+' · '+table.rows+' 条'+(table.classification==='level-data'?' · '+table.levelIds.length+' 个关卡编号（配置）':''));
+    detail.append(title,node('small',table.bundle+' / '+table.source));
+    const controls=node('div'),view=node('button','查看配置数据'),save=node('button','下载配置 JSON'),filter=node('select'),output=node('pre');
+    filter.setAttribute('aria-label',table.name+' 关卡筛选');filter.hidden=true;filter.append(new Option('全部记录',''),...table.levelIds.map(id=>new Option('编号 '+id,id)));
+    let payload;
+    const read=async()=>payload??=(await(await api('jobs/'+report.id+'/analysis/'+table.file)).json());
+    const render=()=>{const rows=filter.value?Object.fromEntries(Object.entries(payload).filter(([,r])=>r&&String(r[table.levelField])===filter.value)):payload;const text=JSON.stringify(rows,null,2);output.textContent=text.length>80000?text.slice(0,80000)+'\n…显示已截断，请下载完整 JSON':text};
+    view.onclick=wrap(async()=>{view.disabled=true;try{await read();filter.hidden=!table.levelIds.length;render()}finally{view.disabled=false}});
+    filter.onchange=render;save.onclick=wrap(async()=>actions.download(new Blob([JSON.stringify(await read(),null,2)],{type:'application/json'}),table.name+'.json'));
+    controls.append(view,save,filter);detail.append(controls,output);host.append(detail);
+   }
+  }
   if(report.kind==='apk'||report.kind==='aab')host.append(node('p','支持资源重建导出，生成的包需要签名并在设备验证。'));
   if(report.unresolved?.length){const detail=node('details'),summary=node('summary','查看未解析资源');detail.append(summary,node('pre',report.unresolved.map(r=>r.path+' · '+r.reason).join('\n')));host.append(detail)}
  }
@@ -151,6 +172,7 @@ export function assetTools({$,owner,actions,current,context,readOriginal,importP
   }catch(error){finishImport();$('intake-progress').textContent=error.message}
  }
  click('intake-open',async()=>{
+  if(!$('intake-path').value&&/^https?:\/\//i.test(ctx().catalog?.base||''))$('intake-path').value=new URL('index.html',ctx().catalog.base).href;
   $('intake').showModal();
   try{const data=await(await api('status')).json();$('intake-deps').textContent=Object.entries(data.dependencies).map(([k,v])=>k+' '+(v===true?'可用':v===false?'缺失':v)).join(' · ')}catch(error){$('intake-deps').textContent=error.message}
  });

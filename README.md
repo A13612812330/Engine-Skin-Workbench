@@ -97,6 +97,10 @@ npm run deps
 
 ## 验证与许可
 
+H5 深度采集会从发布设置枚举 Cocos 分包，结合压缩 UUID、版本号、合并包及扩展名映射收集可发现资源，按序列化格式读取 JsonAsset 配置。进入「本机解析」填写原始 H5 地址，解析报告可查看配置表、按关卡编号筛选、下载完整 JSON 和覆盖报告。已有本地发布目录也使用同一配置分析。展示截图包缺少发布清单时会明确提示。格式支持、覆盖指标和运行验证的区别见[深度采集说明](references/deep-collection.md)。
+
+`D:/path/to/python tests/test_h5_discovery.py` 验证本地 HTTP 样本的分包发现、合并资源、图片格式、配置恢复及缺失报告，需要 Pillow 和 Requests。`node tests/ui-discovery.cjs` 使用隔离浏览器验证真实解析报告、关卡筛选、完整 JSON 下载及刷新恢复。自动测试不访问真实游戏或模型。
+
 `npm test` 验证全新搭建、重复构建保护、插件、HTTP 页面及来源限制。页面和主画布精修另经隔离浏览器测试，模型响应模拟，不在自动测试中消耗生图额度。
 
 可选浏览器测试 `node tests/ui-smoke.cjs` 需要额外安装 playwright 和测试浏览器，并配置解析用 Python。默认使用 Edge，ENGINE_SKIN_BROWSER 可指定 Playwright 浏览器通道。运行会刷新内置示例截图，不读取个人游戏素材。

@@ -3,3 +3,4 @@ pefile==2024.8.26
 py7zr==1.1.4
 Pillow==13.0.0
 requests==2.34.2
+msgpack==1.1.2
