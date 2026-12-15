@@ -1,5 +1,5 @@
 import {playPanel,setupPlay} from './play.js';
-import {assetTools,assetDialogs} from './asset-tools.js';
+import {assetTools,assetDialogs,foldAssets} from './asset-tools.js';
 import {readWorkspace,storeWorkspace} from './storage.js';
 import {layoutBridge} from './editor/layout-bridge.js';
 import {readFiles,indexProject,fromLink,paint,leaf,group,references} from './engine-model.js';
@@ -24,10 +24,12 @@ ${assetDialogs}
   <header><div><b id="eng-art-heading">美术资源</b><small id="eng-art-stats"></small></div><button id="eng-art-play" hidden>换皮试玩</button><button id="eng-art-export">导出图片替换包</button><button id="eng-art-batch-undo" disabled>撤销最近批次</button><button id="eng-art-close">关闭</button></header>
   <div class="art-bar"><input type="search" id="eng-art-query" placeholder="搜索名称、帧名、UUID 或路径…" aria-label="查找美术资源">
   <select id="eng-art-group" aria-label="选择资源包"></select>
-  <select id="eng-art-filter" aria-label="图片范围"><option value="">全部图片</option><option value="local">本地预览</option><option value="remote">在线预览</option><option value="multi">多包共用</option><option value="duplicate">重复素材</option><option value="changed">已替换</option></select></div>
+  <select id="eng-art-filter" aria-label="图片范围"><option value="">全部图片</option><option value="local">本地预览</option><option value="remote">在线预览</option><option value="multi">多包共用</option><option value="duplicate">重复素材</option><option value="changed">已替换</option></select>
+  <label class="art-collapse" title="按同图候选折叠；已替换图片单独显示。全局生成前校验实际内容。"><input id="eng-art-collapse" type="checkbox">折叠相似素材</label></div>
   <div class="art-body"><section id="eng-art-grid" aria-label="图片列表"></section>
   <aside><div id="eng-art-preview"></div><b id="eng-art-name"></b>
   <small id="eng-art-detail"></small><div class="art-buttons"><button id="eng-art-replace">替换图片</button><button id="eng-art-undo">撤销替换</button></div>
+  <div id="eng-art-members-panel" hidden><label for="eng-art-members">同组成员（当前筛选）</label><select id="eng-art-members"></select><button id="eng-art-expand">展开此组</button><small>折叠只显示一个代表；替换当前图片仅修改所选成员，共用成图请用「批量替换同图」。</small></div>
   <button id="eng-art-edit" class="sv-primary" hidden title="打开当前贴图进行生图或局部精修，不自动提交任务">去生图</button>
   <button id="eng-art-batch" disabled>批量替换同图</button>
   <input type="file" accept="image/png" hidden id="eng-art-file">
@@ -567,7 +569,9 @@ const bridge=layoutBridge(host,{
     return true;
   }
 const art=$('art'), grid=$('art-grid'),pageSize=36;
-  let catalog=null,subset=[],offset=0,selectedArt,artToken=0,artBusy=false;
+  let catalog=null,subset=[],filteredArt=[],artEntries=[],offset=0,selectedArt,artToken=0,artBusy=false;
+  const expandedArt=new Set(),collapseKey='engine-skin-workbench:collapse-similar';
+  try{$('art-collapse').checked=localStorage.getItem(collapseKey)==='true'}catch{}
   const artLinks=new Map();
   function releaseArtUrls(){
     for(const url of artLinks.values())URL.revokeObjectURL(url);
@@ -590,7 +594,10 @@ const art=$('art'), grid=$('art-grid'),pageSize=36;
   }
   function pickArt(row){
     ++artToken;selectedArt=row;
-    for(const card of grid.children)card.setAttribute('aria-pressed',String(card.dataset.id===row?.uid));
+    for(const card of grid.children){
+      const entry=artEntries.find(e=>e.row.uid===card.dataset.id);
+      card.setAttribute('aria-pressed',String(!!row&&!!entry?.members.includes(row)));
+    }
     $('art-preview').replaceChildren();
     $('art-replace').disabled=true;$('art-undo').disabled=!row||!state.db.changes.has(row.key);
     $('art-name').textContent=row?.label||'没有匹配的图片';
@@ -599,6 +606,12 @@ const art=$('art'), grid=$('art-grid'),pageSize=36;
     $('art-edit').hidden=!row;
     $('art-batch').disabled=!row;
     $('art-batch').textContent='批量替换同图'+(row?' · '+sameRows(row).length+' 张':'');
+    const members=row?.duplicates?filteredArt.filter(r=>r.duplicates===row.duplicates):[];
+    $('art-members-panel').hidden=members.length<2;
+    $('art-members').replaceChildren(...members.map(r=>new Option(r.label+(state.db.changes.has(r.key)?' · 已替换':''),r.key)));
+    if(row)$('art-members').value=row.key;
+    $('art-expand').hidden=!$('art-collapse').checked||members.filter(r=>!state.db.changes.has(r.key)).length<2;
+    $('art-expand').textContent=expandedArt.has(row?.duplicates?.[0].key)?'收起此组':'展开此组';
     if(!row)return;
     $('art-file').accept='image/'+(row.format==='jpg'?'jpeg':row.format);
     const img=artImage(row),token=artToken;
@@ -611,12 +624,16 @@ const art=$('art'), grid=$('art-grid'),pageSize=36;
     };
     img.onload=describe;if(img.complete)describe();
   }
-  function redrawArt(preferred){
+  function redrawArt(preferred,locate=false){
     releaseArtUrls();
     const q=$('art-query').value.trim().toLowerCase(),group=$('art-group').value,filter=$('art-filter').value;
     const changed=state.db.changes;
-    subset=catalog.rows.filter(row=>(!group||row.groups.includes(group))&&(!q||row.search.includes(q))&&
+    filteredArt=catalog.rows.filter(row=>(!group||row.groups.includes(group))&&(!q||row.search.includes(q))&&
       (!filter||({changed:changed.has(row.key),local:!!row.local,remote:!row.local,multi:row.paths.length>1,duplicate:!!row.duplicates})[filter]));
+    artEntries=foldAssets(filteredArt,changed,$('art-collapse').checked,expandedArt);
+    for(const entry of artEntries)if(entry.members.includes(preferred))entry.row=preferred;
+    subset=artEntries.map(e=>e.row);
+    if(locate&&subset.includes(preferred))offset=Math.floor(subset.indexOf(preferred)/pageSize)*pageSize;
     if(offset>=subset.length)offset=Math.max(0,Math.floor((subset.length-1)/pageSize)*pageSize);
     const slice=subset.slice(offset,offset+pageSize);
     grid.replaceChildren(...slice.map(row=>{
@@ -624,13 +641,15 @@ const art=$('art'), grid=$('art-grid'),pageSize=36;
       box.className='art-thumb';box.append(artImage(row));
       btn.dataset.id=row.uid;btn.title=row.label;
       btn.append(box,el('b',leaf(row.label)),el('small',(changed.has(row.key)?'已替换 · ':'')+row.source));
-      if(row.duplicates)btn.append(el('small','同图候选 · '+row.duplicates.length+' 张'));
+      const members=artEntries.find(e=>e.row===row).members;
+      if(members.length>1)btn.append(el('small','已折叠 · '+members.length+' 张候选'));
+      else if(row.duplicates)btn.append(el('small','同图候选 · '+row.duplicates.length+' 张'+(changed.has(row.key)?' · 单独显示':'')));
       return btn;
     }));
     grid.scrollTop=0;
     $('art-prev').disabled=!offset;$('art-next').disabled=offset+pageSize>=subset.length;
     $('art-export').disabled=!catalog.rows.some(r=>changed.has(r.key)&&changed.get(r.key)!==state.db.files.get(r.key));
-    artStatus(subset.length?'共 '+subset.length+' 张 · 第 '+(1+offset/pageSize)+' / '+Math.ceil(subset.length/pageSize)+' 页':'未找到匹配项');
+    artStatus(subset.length?($('art-collapse').checked?'匹配 '+filteredArt.length+' 张 · 显示 '+subset.length+' 项 · 隐藏 '+(filteredArt.length-subset.length)+' 张':'共 '+subset.length+' 张')+' · 第 '+(1+offset/pageSize)+' / '+Math.ceil(subset.length/pageSize)+' 页':'未找到匹配项');
     $('art-batch-undo').disabled=!state.lastBatch;
     pickArt(slice.includes(preferred)?preferred:slice[0]);
   }
@@ -686,7 +705,7 @@ const art=$('art'), grid=$('art-grid'),pageSize=36;
   }
   async function initCatalog(db){
     detachPlay?.();$('play').hidden=$('art-play').hidden=true;
-    catalog=null;$('catalog').hidden=true;
+    catalog=null;expandedArt.clear();$('catalog').hidden=true;
     let source=db.files.get('workstation.art.json');
     state.intake=null;
     try{const meta=db.files.get('workstation.intake.json');if(meta){const data=JSON.parse(await meta.text());if(/^[a-f0-9]{32}$/.test(data.id))state.intake=data}}catch{}
@@ -823,6 +842,17 @@ const art=$('art'), grid=$('art-grid'),pageSize=36;
   }
   click('art-edit',openArtEditor);
   for(const k of ['art-query','art-filter','art-group'])$(k).oninput=()=>{offset=0;redrawArt()};
+  $('art-collapse').onchange=()=>{
+    try{localStorage.setItem(collapseKey,String($('art-collapse').checked))}catch{}
+    if($('art-collapse').checked)$('global-dedup').checked=true;
+    expandedArt.clear();offset=0;redrawArt(selectedArt,true);
+  };
+  $('art-members').onchange=()=>redrawArt(catalog.byPath.get($('art-members').value),true);
+  click('art-expand',()=>{
+    const key=selectedArt?.duplicates?.[0].key;if(!key)return;
+    if(expandedArt.has(key))expandedArt.delete(key);else expandedArt.add(key);
+    redrawArt(selectedArt,true);
+  });
   click('art-next',()=>{offset+=pageSize;redrawArt()});
   click('art-prev',()=>{offset-=pageSize;redrawArt()});
   click('art-replace',()=>$('art-file').click());

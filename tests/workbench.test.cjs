@@ -3,6 +3,24 @@ const {spawn,spawnSync}=require('node:child_process');
 const {setTimeout:delay}=require('node:timers/promises');
 const {buildWorkbench}=require('../scripts/build-workbench.cjs');
 const root=path.resolve(__dirname,'..'),mock=path.join(__dirname,'fixtures/codex-mock.js');
+const grouping=()=>import('data:text/javascript;base64,'+fs.readFileSync(path.join(root,'scripts/workbench/public/asset-tools.js')).toString('base64'));
+test('folding preserves matching members and keeps every edited asset visible',async()=>{
+ const {foldAssets}=await grouping(),rows=Array.from({length:40},(_,i)=>({key:'coin-'+i}));
+ for(const row of rows)row.duplicates=rows;
+ const edits=new Map([[rows[0].key,new Blob(['new'])]]);
+ const folded=foldAssets(rows,edits,true);assert.equal(folded.length,2);assert.equal(folded[0].row,rows[0]);assert.equal(folded[1].members.length,39);
+ assert.equal(foldAssets(rows.slice(38),edits,true)[0].row,rows[38]);
+ assert.equal(foldAssets(rows,edits,true,new Set([rows[0].key])).length,40);
+ assert.equal(foldAssets(rows,edits,false).length,40);
+});
+test('generation verifies candidates, splits collisions and respects different current edits',async()=>{
+ const {verifyAssetGroups}=await grouping(),rows=['a','b','c','d'].map(key=>({key,format:'png'}));
+ const originals=new Map([['a',new Blob(['same'])],['b',new Blob(['same'])],['c',new Blob(['collision'])],['d',new Blob(['same'])]]);
+ const changes=new Map([['d',new Blob(['edited'])]]),options={changes,skip:false,readOriginal:r=>originals.get(r.key),hash:b=>b.text()};
+ assert.deepEqual((await verifyAssetGroups(rows,options)).map(g=>g.targets),[['a','b'],['c'],['d']]);
+ assert.deepEqual((await verifyAssetGroups(rows,{...options,skip:true})).map(g=>g.targets),[['a','b'],['c']]);
+ await assert.rejects(verifyAssetGroups(rows,{...options,readOriginal:()=>{throw Error('offline')}}),/offline/);
+});
 const scratch=()=>fs.mkdtempSync(path.join(os.tmpdir(),'engine-skin-test-'));
 const remove=dir=>{const absolute=path.resolve(dir);assert.equal(path.dirname(absolute),path.resolve(os.tmpdir()));assert(path.basename(absolute).startsWith('engine-skin-test-'));fs.rmSync(absolute,{recursive:true,force:true})};
 const freePort=()=>new Promise(resolve=>{const server=net.createServer();server.listen(0,'127.0.0.1',()=>{const port=server.address().port;server.close(()=>resolve(port))})});

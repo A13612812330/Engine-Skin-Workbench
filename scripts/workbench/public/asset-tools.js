@@ -17,6 +17,31 @@ export const assetDialogs=`
 </dialog>`;
 const node=(tag,text='')=>{const element=document.createElement(tag);element.textContent=text;return element};
 const sha=async blob=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await blob.arrayBuffer())),b=>b.toString(16).padStart(2,'0')).join('');
+// Filter first; edited members remain visible even when their originals are identical.
+export function foldAssets(rows,changes,collapse,expanded=new Set()){
+ const entries=[],groups=new Map();
+ for(const row of rows){
+  const key=row.duplicates?.[0].key;
+  if(!collapse||!key||changes.has(row.key)||expanded.has(key)){entries.push({row,members:[row]});continue}
+  if(!groups.has(key)){const entry={row,members:[]};groups.set(key,entry);entries.push(entry)}
+  groups.get(key).members.push(row);
+ }
+ return entries;
+}
+// Hints are only candidates. Split them by both original and current content before spending quota.
+export async function verifyAssetGroups(rows,{changes,skip,readOriginal,hash=sha,progress=()=>{}}){
+ const groups=new Map();let done=0;
+ for(const row of rows){
+  if(skip&&changes.has(row.key))continue;
+  progress(++done,rows.length,row);
+  const original=await readOriginal(row),fingerprint=await hash(original);
+  const content=changes.has(row.key)?await hash(changes.get(row.key)):fingerprint;
+  const key=row.format+':'+fingerprint+':'+content;
+  if(!groups.has(key))groups.set(key,{row,targets:[],fingerprint,content});
+  groups.get(key).targets.push(row.key);
+ }
+ return [...groups.values()];
+}
 export function assetTools({$,owner,actions,current,context,readOriginal,importProject,commit,notify}){
  let importId=null,importReport=null,poll=null,globalMode='generate',choices=[],modalBusy=false,ticking=false,autoImport=false;
  const urls=[];
@@ -121,7 +146,7 @@ export function assetTools({$,owner,actions,current,context,readOriginal,importP
  });
  function count(){
   const selected=choices.filter(c=>c.check.checked&&!c.check.disabled);
-  $('global-count').textContent='已选 '+selected.length+' 项'+(globalMode==='generate'?' · 每项 1 张，使用本机 Codex 额度':' · 按源尺寸和格式校验后应用');
+  $('global-count').textContent='已选 '+selected.length+' 项'+(globalMode==='generate'?($('global-dedup').checked?' · 候选分组，校验后确定生成数':' · 每项 1 张，使用本机 Codex 额度'):' · 按源尺寸和格式校验后应用');
   $('global-confirm').disabled=modalBusy||!selected.length;
   const available=choices.filter(c=>!c.check.disabled);
   $('global-all').checked=!!available.length&&available.length===selected.length;$('global-all').indeterminate=selected.length>0&&selected.length<available.length;
@@ -153,7 +178,7 @@ export function assetTools({$,owner,actions,current,context,readOriginal,importP
  function openGlobal(mode){
   const {catalog,prompt}=ctx();if(!catalog)throw Error('请先导入有图片的项目');
   globalMode=mode;$('global-title').textContent=mode==='generate'?'全局美术生图':'批量应用生成结果';
-  $('global-note').textContent=mode==='generate'?'按全项目美术清单生成，每次顺序处理一批。任务可暂停后续提交，刷新后可以继续。图集、文字、透明区和切片排版需要保持。':'核对最新成图，跳过原图不匹配、尺寸不符和默认保留的已有修改。应用前会逐张校验。';
+  $('global-note').textContent=mode==='generate'?'按全项目美术清单生成，不受资源弹窗的搜索范围限制。同图只生成一次时，先读取候选原图校验；内容不同会拆开生成，读取失败不提交。任务支持暂停和刷新恢复。':'核对最新成图，跳过原图不匹配、尺寸不符和默认保留的已有修改。应用前会逐张校验。';
   $('global-confirm').textContent=mode==='generate'?'开始全局生成':'确认应用选中成图';
   $('global-prompt').hidden=mode!=='generate';$('global-prompt').value=prompt;
   $('global-dedup-label').hidden=mode!=='generate';status('');renderGlobal();$('global').showModal();
@@ -174,13 +199,33 @@ export function assetTools({$,owner,actions,current,context,readOriginal,importP
   }finally{image.close();before.close()}
  }
  click('global-confirm',async()=>{
+  if(modalBusy)return;
   const selected=choices.filter(c=>c.check.checked&&!c.check.disabled);if(!selected.length)return;
   if(globalMode==='generate'){
    if(owner.artPlan?.state==='running')throw Error('已有全局任务正在处理，请先暂停后续提交');
    const prompt=$('global-prompt').value.trim();if(!prompt)throw Error('请填写统一风格提示词');
-   owner.artPlan={id:crypto.randomUUID(),state:'running',keys:selected.map(c=>c.row.key),cursor:0,activeRun:null,prompt,
-    source:ctx().identity,dedup:$('global-dedup').checked,skip:$('global-skip').checked,refs:ctx().guides,created:Date.now()};
-   await actions.saveState(owner);$('global').close();notify('全局美术任务已创建，共 '+selected.length+' 项');queueTick();return;
+   const context=ctx(),dedup=$('global-dedup').checked,skip=$('global-skip').checked;
+   modalBusy=true;$('global').querySelectorAll('header,.sv-row,textarea,#eng-global-list').forEach(n=>n.inert=true);count();
+   try{
+    let verified;
+    if(dedup){
+     const rows=[...new Map(selected.flatMap(c=>c.row.duplicates||[c.row]).map(r=>[r.key,r])).values()];
+     verified=await verifyAssetGroups(rows,{changes:context.db.changes,skip,readOriginal,progress:(n,total,row)=>{
+      if(!current()||ctx().identity!==context.identity)throw Error('项目已切换，未提交生成');
+      status('正在校验原图 '+n+' / '+total+' · '+row.label+'（尚未提交生图）');
+     }});
+    }else verified=selected.map(c=>({row:c.row,targets:[c.row.key]}));
+    if(!current()||ctx().identity!==context.identity)throw Error('项目已切换，未提交生成');
+    if(!verified.length)throw Error('没有可生成的素材');
+    const prior=owner.artPlan;
+    owner.artPlan={id:crypto.randomUUID(),state:'running',keys:verified.map(g=>g.row.key),cursor:0,activeRun:null,prompt,
+     groups:Object.fromEntries(verified.map(g=>[g.row.key,{targets:g.targets,fingerprint:g.fingerprint,content:g.content}])),
+     source:context.identity,dedup,skip,refs:context.guides,created:Date.now()};
+    try{await actions.saveState(owner)}catch(error){owner.artPlan=prior;throw error}
+    $('global').close();notify('全局美术任务已创建，共 '+verified.length+' 项');queueTick();
+   }catch(error){status('未提交生成 · '+error.message)}
+   finally{modalBusy=false;$('global').querySelectorAll('header,.sv-row,textarea,#eng-global-list').forEach(n=>n.inert=false);count()}
+   return;
   }
   modalBusy=true;count();const changes=new Map(),errors=[];
   try{
@@ -232,9 +277,10 @@ export function assetTools({$,owner,actions,current,context,readOriginal,importP
     if(!current()||plan.state!=='running')return;
     const row=ctx().catalog.byPath.get(key);if(!row)throw Error('任务素材已不在当前项目中');
     if(plan.skip&&ctx().db.changes.has(key))continue;
-    const original=await readOriginal(row),blob=ctx().db.changes.get(key)||original;
+    const original=await readOriginal(row),blob=ctx().db.changes.get(key)||original,verified=plan.groups?.[key],fingerprint=await sha(original);
+    if(verified?.fingerprint&&(verified.fingerprint!==fingerprint||verified.content!==await sha(blob)))throw Error('任务素材已变化，请重新创建全局任务');
     inputs.push({file:new File([blob],row.label.split('/').pop()+'.'+row.format,{type:blob.type}),
-     origin:{path:key,fingerprint:await sha(original),plan:plan.id,batch,targets:(plan.dedup?row.duplicates||[row]:[row]).map(r=>r.key)}});
+     origin:{path:key,fingerprint,plan:plan.id,batch,targets:verified?.targets||(plan.dedup?row.duplicates||[row]:[row]).map(r=>r.key)}});
    }
    if(!current()||plan.state!=='running')return;
    if(inputs.length){
