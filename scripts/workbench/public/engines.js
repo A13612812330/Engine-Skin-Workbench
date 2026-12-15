@@ -1369,7 +1369,7 @@ const pathKey='workstation-path:'+owner.id;
   click('check',async()=>{
     $('test').disabled=true;$('service-status').textContent='正在检测…';$('check').disabled=true;$('model').textContent='正在检测…';
     try{const model=await actions.check();if(current())$('model').textContent='已连接 · '+model}
-    catch(e){if(current())$('model').textContent='连接失败';throw e}
+    catch(e){if(current())$('model').textContent='连接失败 · '+e.message;throw e}
     finally{if(current()){$('service-status').textContent=$('model').textContent;$('test').disabled=$('check').disabled=false}}
   });
   click('link',()=>{$('urlbar').hidden=!$('urlbar').hidden;if(!$('urlbar').hidden)$('url').focus()});

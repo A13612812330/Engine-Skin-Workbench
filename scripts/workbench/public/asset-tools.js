@@ -14,6 +14,11 @@ export const assetDialogs=`
  <textarea id="eng-global-prompt" rows="4" placeholder="统一题材、画风、颜色和需要保留的内容" aria-label="全局风格提示词"></textarea>
  <div id="eng-global-list"></div><p id="eng-global-status" role="status"></p>
  <footer><small id="eng-global-count"></small><button id="eng-global-confirm" class="sv-primary">开始生成</button></footer>
+</dialog>
+<dialog id="eng-asset-preview" aria-labelledby="eng-asset-preview-title">
+ <header><div><b id="eng-asset-preview-title"></b><small id="eng-asset-preview-size"></small></div><button id="eng-asset-preview-close">关闭</button></header>
+ <div class="asset-preview-toolbar"><button id="eng-asset-preview-less" aria-label="缩小图片">−</button><button id="eng-asset-preview-more" aria-label="放大图片">＋</button><button id="eng-asset-preview-actual">原尺寸</button><button id="eng-asset-preview-fit">适应窗口</button></div>
+ <div id="eng-asset-preview-stage"><img id="eng-asset-preview-image" alt=""></div>
 </dialog>`;
 const node=(tag,text='')=>{const element=document.createElement(tag);element.textContent=text;return element};
 const sha=async blob=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await blob.arrayBuffer())),b=>b.toString(16).padStart(2,'0')).join('');
@@ -45,6 +50,8 @@ export async function verifyAssetGroups(rows,{changes,skip,readOriginal,hash=sha
 export function assetTools({$,owner,actions,current,context,readOriginal,importProject,commit,notify}){
  let importId=null,importReport=null,poll=null,globalMode='generate',choices=[],modalBusy=false,ticking=false,autoImport=false;
  const urls=[];
+ let renderSerial=0,originalObserver=null,originalQueue=[],originalActive=0,zoomUrl=null,zoomScale=1;
+ const originals=new Map();
  const ctx=()=>context();
  const wrap=fn=>async e=>{try{await fn(e)}catch(error){notify(error.message,true)}};
  const click=(name,fn)=>$(name).onclick=wrap(fn);
@@ -55,6 +62,59 @@ export function assetTools({$,owner,actions,current,context,readOriginal,importP
  };
  const status=message=>$('global-status').textContent=message;
  function preview(blob){const image=node('img');image.alt='';const url=URL.createObjectURL(blob);urls.push(url);image.src=url;return image}
+ function scalePreview(value){
+  const image=$('asset-preview-image');if(!image.naturalWidth)return;
+  zoomScale=Math.max(.02,Math.min(16,value));image.style.width=image.naturalWidth*zoomScale+'px';image.style.height=image.naturalHeight*zoomScale+'px';
+  $('asset-preview-size').textContent=image.naturalWidth+' × '+image.naturalHeight+' px · '+Math.round(zoomScale*100)+'%';
+ }
+ function fitPreview(){const stage=$('asset-preview-stage'),image=$('asset-preview-image');scalePreview(Math.min((stage.clientWidth-32)/image.naturalWidth,(stage.clientHeight-32)/image.naturalHeight,8))}
+ function openPreview(blob,title){
+  const dialog=$('asset-preview'),image=$('asset-preview-image');
+  if(zoomUrl)URL.revokeObjectURL(zoomUrl);zoomUrl=URL.createObjectURL(blob);
+  $('asset-preview-title').textContent=title;$('asset-preview-size').textContent='正在读取尺寸…';
+  image.alt=title;image.style.width=image.style.height='';image.onload=fitPreview;image.src=zoomUrl;
+  if(!dialog.open)dialog.showModal();
+ }
+ click('asset-preview-close',()=>$('asset-preview').close());
+ click('asset-preview-less',()=>scalePreview(zoomScale/1.5));click('asset-preview-more',()=>scalePreview(zoomScale*1.5));
+ click('asset-preview-actual',()=>scalePreview(1));click('asset-preview-fit',fitPreview);
+ $('asset-preview').onclose=()=>{if(zoomUrl)URL.revokeObjectURL(zoomUrl);zoomUrl=null;$('asset-preview-image').removeAttribute('src')};
+ function originalFor(row){
+  if(!originals.has(row.key)){
+   const pending=Promise.resolve().then(()=>readOriginal(row));originals.set(row.key,pending);
+   pending.catch(()=>{if(originals.get(row.key)===pending)originals.delete(row.key)});
+  }
+  return originals.get(row.key);
+ }
+ function comparison(row,kind,blob){
+  const figure=node('figure'),caption=node('figcaption',kind),button=node('button'),note=node('small',blob?'点击放大':'原图按需加载');
+  button.type='button';button.className='asset-zoom';button.setAttribute('aria-label','放大'+kind+' · '+row.label);
+  const ticket=renderSerial;let loaded=blob,loading=null;
+  if(blob)button.append(preview(blob));else button.textContent='加载原图';
+  async function load(){
+   if(loaded)return loaded;if(loading)return loading;
+   button.textContent='读取中…';note.textContent='正在读取原始素材';
+   loading=originalFor(row).then(original=>{
+    if(ticket!==renderSerial||!current())return null;
+    loaded=original;button.replaceChildren(preview(original));note.textContent='点击放大';return original;
+   }).catch(error=>{if(ticket===renderSerial){button.textContent='重试读取';note.textContent='原图读取失败 · '+error.message}return null}).finally(()=>loading=null);
+   return loading;
+  }
+  button.onclick=wrap(async e=>{e.preventDefault();e.stopPropagation();const image=loaded||await load();if(image&&ticket===renderSerial&&current())openPreview(image,kind+' · '+row.label)});
+  figure.append(caption,button,note);
+  if(!blob){figure.loadOriginal=load;originalObserver?.observe(figure)}
+  return figure;
+ }
+ function pumpOriginals(){
+  while(originalActive<4&&originalQueue.length){
+   const {figure,ticket}=originalQueue.shift();if(ticket!==renderSerial||!figure.isConnected)continue;
+   originalActive++;figure.loadOriginal().finally(()=>{originalActive--;pumpOriginals()});
+  }
+ }
+ function clearGlobalPreviews(){
+  renderSerial++;originalObserver?.disconnect();originalObserver=null;originalQueue=[];
+  for(const url of urls.splice(0))URL.revokeObjectURL(url);
+ }
  function describeReport(report){
   const host=$('intake-report');host.replaceChildren();
   host.append(node('b',report.name+' · '+report.stats.images+' 张美术资源'),node('p',report.stats.files+' 个来源文件 · '+report.stats.unresolved+' 项未解析'));
@@ -153,8 +213,13 @@ export function assetTools({$,owner,actions,current,context,readOriginal,importP
  }
  function renderGlobal(){
   const {catalog,db}=ctx();if(!catalog)return;
+  clearGlobalPreviews();
   const skip=$('global-skip').checked,dedup=globalMode==='generate'&&$('global-dedup').checked,seen=new Set();
   choices=[];const list=$('global-list');list.replaceChildren();
+  if(globalMode==='apply')originalObserver=new IntersectionObserver(entries=>{
+   for(const entry of entries)if(entry.isIntersecting){originalObserver?.unobserve(entry.target);originalQueue.push({figure:entry.target,ticket:renderSerial})}
+   pumpOriginals();
+  },{root:list,rootMargin:'120px'});
   let source;
   if(globalMode==='generate')source=catalog.rows;
   else{
@@ -170,23 +235,31 @@ export function assetTools({$,owner,actions,current,context,readOriginal,importP
    if(dedup&&seen.has(groupKey))continue;seen.add(groupKey);
    const label=node('label'),check=node('input');check.type='checkbox';check.checked=true;check.disabled=skip&&db.changes.has(row.key);if(check.disabled)check.checked=false;
    const title=node('div');title.append(node('b',row.label),node('small',row.source+' · '+(dedup?group.length:1)+' 张素材'+(db.changes.has(row.key)?' · 已修改':'')));
-   if(row.result)label.append(preview(row.result.cell.result));
-   label.append(check,title);list.append(label);choices.push({row,check});check.onchange=count;
+   label.append(check,title);
+   const item=node('div');item.className='global-item';item.append(label);
+   if(row.result){
+    const pair=node('div');pair.className='asset-comparison';
+    pair.append(comparison(row,'原始素材',db.files.get(row.key)));
+    if(db.changes.has(row.key))pair.append(comparison(row,'当前图片（将被替换）',db.changes.get(row.key)));
+    pair.append(comparison(row,'生成结果',row.result.cell.result));item.append(pair);
+   }
+   list.append(item);choices.push({row,check});check.onchange=count;
   }
   count();
  }
  function openGlobal(mode){
   const {catalog,prompt}=ctx();if(!catalog)throw Error('请先导入有图片的项目');
   globalMode=mode;$('global-title').textContent=mode==='generate'?'全局美术生图':'批量应用生成结果';
-  $('global-note').textContent=mode==='generate'?'按全项目美术清单生成，不受资源弹窗的搜索范围限制。同图只生成一次时，先读取候选原图校验；内容不同会拆开生成，读取失败不提交。任务支持暂停和刷新恢复。':'核对最新成图，跳过原图不匹配、尺寸不符和默认保留的已有修改。应用前会逐张校验。';
+  $('global-note').textContent=mode==='generate'?'按全项目美术清单生成，不受资源弹窗的搜索范围限制。同图只生成一次时，先读取候选原图校验；内容不同会拆开生成，读取失败不提交。任务支持暂停和刷新恢复。':'对照原始素材与生成结果，点击图片可放大查看。已有修改会另列当前图片，默认保留。应用前逐张校验原图、尺寸和格式，不匹配的项目会跳过。';
   $('global-confirm').textContent=mode==='generate'?'开始全局生成':'确认应用选中成图';
   $('global-prompt').hidden=mode!=='generate';$('global-prompt').value=prompt;
+  originals.clear();$('global').classList.toggle('show-comparison',mode==='apply');
   $('global-dedup-label').hidden=mode!=='generate';status('');renderGlobal();$('global').showModal();
  }
  click('global-generate',()=>openGlobal('generate'));click('global-apply',()=>openGlobal('apply'));
  click('global-close',()=>{if(!modalBusy)$('global').close()});
  $('global').oncancel=e=>{if(modalBusy)e.preventDefault()};
- $('global').onclose=()=>{for(const url of urls.splice(0))URL.revokeObjectURL(url)};
+ $('global').onclose=()=>{clearGlobalPreviews();originals.clear();if($('asset-preview').open)$('asset-preview').close()};
  $('global-all').onchange=e=>{for(const c of choices)if(!c.check.disabled)c.check.checked=e.target.checked;count()};
  for(const key of ['global-skip','global-dedup'])$(key).onchange=renderGlobal;
  async function generatedFile(blob,row,original){
@@ -299,5 +372,5 @@ export function assetTools({$,owner,actions,current,context,readOriginal,importP
   for(const key of ['global-generate','global-apply'])$(key).disabled=!catalog;
   $('intake-export').hidden=$('intake-preview').hidden=$('intake-report-open').hidden=!intake;
   planStatus();
- },importFiles,importLink(url){$('intake').showModal();return beginImport({url},null,true)},dispose(){clearTimeout(poll);clearInterval(timer);for(const url of urls.splice(0))URL.revokeObjectURL(url)}};
+ },importFiles,importLink(url){$('intake').showModal();return beginImport({url},null,true)},dispose(){clearTimeout(poll);clearInterval(timer);clearGlobalPreviews();originals.clear();if($('asset-preview').open)$('asset-preview').close()}};
 }

@@ -53,6 +53,16 @@ test('custom provider without OpenAI login is reported accurately',async()=>{
  try{const result=await rpc.initialize();assert.equal(result.loggedIn,false);assert.equal(result.requiresOpenaiAuth,false);assert.equal(result.imageGeneration,true);assert.equal(result.defaultModel,'mock-image')}
  finally{const exited=new Promise(resolve=>rpc.child.once('exit',resolve));rpc.close();await exited;if(previous===undefined)delete process.env.ENGINE_SKIN_CODEX;else process.env.ENGINE_SKIN_CODEX=previous}
 });
+test('explicit connection check refreshes cached provider capabilities',async()=>{
+ const dir=scratch(),port=await freePort(),modelFile=path.join(dir,'model.txt');buildWorkbench({project:dir,port});fs.writeFileSync(modelFile,'first-model');
+ const child=spawn(process.execPath,[path.join(dir,'start.cjs')],{windowsHide:true,stdio:'ignore',env:{...process.env,ENGINE_SKIN_CODEX:mock,ENGINE_SKIN_MOCK_MODEL_FILE:modelFile}}),url='http://127.0.0.1:'+port;
+ try{
+  await ready(url);const hello=await(await fetch(url+'/api/codex/hello',{headers:{Origin:url}})).json();
+  const connect=async(refresh='')=>{const res=await fetch(url+'/api/codex/connect'+refresh,{method:'POST',headers:{Origin:url,'X-PSD-Bridge-Key':hello.key},body:'{}'});assert.equal(res.status,200);return res.json()};
+  assert.equal((await connect()).selectedModel,'first-model');fs.writeFileSync(modelFile,'second-model');
+  assert.equal((await connect()).selectedModel,'first-model');const fresh=await connect('?refresh=1');assert.equal(fresh.selectedModel,'second-model');assert.equal(fresh.requiresOpenaiAuth,false);assert.equal(fresh.imageGeneration,true);
+ }finally{const exited=new Promise(resolve=>child.once('exit',resolve));child.kill();await exited;remove(dir)}
+});
 test('installer works in a clean CODEX_HOME with adapters and deployment scripts',async()=>{
  const dir=scratch(),home=path.join(dir,'codex-home'),project=path.join(dir,'html');let processId;
  try{

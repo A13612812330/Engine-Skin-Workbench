@@ -62,10 +62,12 @@ async function api(path,body,retry=true){
   if(!response.ok){const data=await response.json().catch(()=>({}));throw Error(data.error||`生图服务返回 ${response.status}`)}
   return response;
 }
-async function connect(){
-  if(modelStatus)return;
-  const info=await(await api('connect',{})).json();
-  if((!info.loggedIn&&info.requiresOpenaiAuth!==false)||!info.imageGeneration||info.modelAvailable===false)throw Error('本机 Codex 尚未启用可用的生图账号或模型');
+async function connect(refresh=false){
+  if(modelStatus&&!refresh)return;
+  const info=await(await api('connect'+(refresh?'?refresh=1':''),{})).json();
+  if(!info.loggedIn&&info.requiresOpenaiAuth!==false)throw Error('当前提供方需要 OpenAI 登录，请在本机 Codex 完成登录后重试');
+  if(!info.imageGeneration)throw Error('已连接 Codex，但当前提供方未启用图片生成');
+  if(info.modelAvailable===false)throw Error('已连接 Codex，但配置的模型不在当前可用列表中');
   modelStatus=info;
 }
 const engineActions={
@@ -104,7 +106,7 @@ const engineActions={
     try{await persist(owner)}catch(error){owner.runs=owner.runs.filter(x=>x!==run);throw error}
     refreshRuns(owner);await submit(owner,run);
   },
-  async check(){modelStatus=null;await connect();return modelStatus.selectedModel||modelStatus.defaultModel},
+  async check(){modelStatus=null;await connect(true);return modelStatus.selectedModel||modelStatus.defaultModel},
 };
 const terminal=new Set(['completed','failed','cancelled','interrupted']);
 const jobStates={queued:'排队',running:'生成中',failed:'失败',cancelled:'取消',interrupted:'中断',completed:'已生成',draft:'待提交'};
