@@ -53,6 +53,24 @@ test('custom provider without OpenAI login is reported accurately',async()=>{
  try{const result=await rpc.initialize();assert.equal(result.loggedIn,false);assert.equal(result.requiresOpenaiAuth,false);assert.equal(result.imageGeneration,true);assert.equal(result.defaultModel,'mock-image')}
  finally{const exited=new Promise(resolve=>rpc.child.once('exit',resolve));rpc.close();await exited;if(previous===undefined)delete process.env.ENGINE_SKIN_CODEX;else process.env.ENGINE_SKIN_CODEX=previous}
 });
+test('asset sheet uses dedicated transparent generation rules and rejects invalid cell geometry',async()=>{
+ const dir=scratch(),port=await freePort();buildWorkbench({project:dir,port});
+ const child=spawn(process.execPath,[path.join(dir,'start.cjs')],{windowsHide:true,stdio:'ignore',env:{...process.env,ENGINE_SKIN_CODEX:mock}}),url='http://127.0.0.1:'+port;
+ try{
+  await ready(url);const hello=await(await fetch(url+'/api/codex/hello',{headers:{Origin:url}})).json();
+  const input={clientJobId:'sheet-fixture',projectId:'fixture',baseHash:'a'.repeat(64),scope:'concept',style:'mock sheet',designMode:'asset-sheet',targets:[],references:[],prompt:'统一蓝色',
+   preview:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==',sheetCells:[{name:'A',x:0,y:0,w:1,h:1}]};
+  const send=body=>fetch(url+'/api/codex/jobs',{method:'POST',headers:{Origin:url,'X-PSD-Bridge-Key':hello.key},body:JSON.stringify(body)});
+  const bad=await send({...input,sheetCells:[{name:'A',x:0,y:0,w:2,h:1}]});assert.equal(bad.status,400);assert.match((await bad.json()).error,/超出拼板/);
+  assert.equal((await send({...input,sheetCells:[...input.sheetCells,...input.sheetCells]})).status,400);
+  const good=await send(input);assert.equal(good.status,201);const job=await good.json();
+  const request=JSON.parse(fs.readFileSync(path.join(dir,'.runtime/jobs',job.id,'request.json'),'utf8'));
+  assert.equal(request.designMode,'asset-sheet');assert.equal(request.sheetCells.length,1);
+  const policy=require('../scripts/workbench/psd-generation-policy.js'),prompt=policy.prompt(request,request.targets[0]);
+  assert.match(prompt,/transparent_background=true/);assert.match(prompt,/统一蓝色/);assert.doesNotMatch(prompt,/完整小游戏截图|完整的全新游戏界面效果图/);
+  assert.match(policy.instructions(request),/元素拼板/);
+ }finally{const exited=new Promise(resolve=>child.once('exit',resolve));child.kill();await exited;remove(dir)}
+});
 test('explicit connection check refreshes cached provider capabilities',async()=>{
  const dir=scratch(),port=await freePort(),modelFile=path.join(dir,'model.txt');buildWorkbench({project:dir,port});fs.writeFileSync(modelFile,'first-model');
  const child=spawn(process.execPath,[path.join(dir,'start.cjs')],{windowsHide:true,stdio:'ignore',env:{...process.env,ENGINE_SKIN_CODEX:mock,ENGINE_SKIN_MOCK_MODEL_FILE:modelFile}}),url='http://127.0.0.1:'+port;

@@ -1,4 +1,5 @@
 import {playPanel,setupPlay} from './play.js';
+import {sheetDialogs,elementSheetTools} from './element-sheet.js';
 import {assetTools,assetDialogs,foldAssets} from './asset-tools.js';
 import {readWorkspace,storeWorkspace} from './storage.js';
 import {layoutBridge} from './editor/layout-bridge.js';
@@ -20,6 +21,7 @@ const layout=`<header class="sv-top">
  <button id="eng-connection" title="查看本机 Codex 生图设置">生图接口</button>
 </header>
 ${assetDialogs}
+${sheetDialogs}
 <dialog id="eng-art" aria-labelledby="eng-art-heading">
   <header><div><b id="eng-art-heading">美术资源</b><small id="eng-art-stats"></small></div><button id="eng-art-play" hidden>换皮试玩</button><button id="eng-art-export">导出图片替换包</button><button id="eng-art-batch-undo" disabled>撤销最近批次</button><button id="eng-art-close">关闭</button></header>
   <div class="art-bar"><input type="search" id="eng-art-query" placeholder="搜索名称、帧名、UUID 或路径…" aria-label="查找美术资源">
@@ -157,7 +159,7 @@ export async function enginePage(host,owner,actions){
   const defaults=()=>({prompt:'保留布局、文字、轮廓与透明区域，将画面调整为细腻的手绘冒险风格，统一光影与材质。',guides:[],count:1,history:[],tab:'layouts',query:'',chosen:[]});
   const state=views.get(owner)||defaults();
   views.set(owner,state);
-  let assetSuite=null;
+  let assetSuite=null,sheetSuite=null;
   let view,seq=0,busy=false,tool='pointer',regions=[],drag=null,zoom=1,layerIndex=-1,showAll=false,showHistory=false;
   let matches=[],target,overlay,observer,frame,painting=0;
   const current=()=>active?.owner===owner&&active.detach===detach;
@@ -165,7 +167,7 @@ export async function enginePage(host,owner,actions){
   function url(blob){if(!links.has(blob))links.set(blob,URL.createObjectURL(blob));return links.get(blob)}
   function clearUrls(){for(const src of links.values())URL.revokeObjectURL(src);links.clear()}
   let detachPlay;
-  function detach(){host.querySelectorAll('.eng-refine-overlay').forEach(node=>node.remove());assetSuite?.dispose();if(batch.open)batch.close();for(const src of batchUrls.splice(0))URL.revokeObjectURL(src);detachPlay?.();releaseArtUrls();bridge.dispose();seq++;painting++;observer?.disconnect();clearUrls()}
+  function detach(){host.querySelectorAll('.eng-refine-overlay').forEach(node=>node.remove());sheetSuite?.dispose();assetSuite?.dispose();if(batch.open)batch.close();for(const src of batchUrls.splice(0))URL.revokeObjectURL(src);detachPlay?.();releaseArtUrls();bridge.dispose();seq++;painting++;observer?.disconnect();clearUrls()}
   function message(text,bad=false){
     if(!current())return;
     const notice=$('notice');
@@ -183,6 +185,7 @@ export async function enginePage(host,owner,actions){
   function pressed(k,value){$(k).setAttribute('aria-pressed',String(value))}
   function refresh(){
     assetSuite?.refresh();
+    sheetSuite?.refresh();
     $('projects').replaceChildren(...actions.projects().map(p=>new Option(!p.workspaceKind&&p.name==='未命名项目'?'示例工程':p.name,p.id,false,p===owner)));
     if(state.db){
       const {engines,atlas,images,layouts,warnings}=state.db;
@@ -253,6 +256,7 @@ const entryFor=p=>catalog?.byPath.get(p);
     if(!group)return;
     const head=el('div'),isPage=group.page===state.path;
     head.append(el('b','可替换元素'));
+    head.append(button('整页元素一次生成',()=>sheetSuite.open(group)));
     if(!isPage)head.append(button('返回预览页',()=>locate(group.page)));
     box.append(head,el('small',isPage?'点缩略图单独生图，或直接替换。':'只修改所选贴图，效果见「换皮试玩」。'));
     for(const r of group.items){
@@ -333,6 +337,11 @@ const entryFor=p=>catalog?.byPath.get(p);
       if(cell.result){
         const img=el('img');img.src=url(cell.result);img.alt=cell.name;img.loading='lazy';
         const preview=button('',()=>actions.openResult(run,cell,owner));preview.title='预览成图';preview.append(img);row.append(preview);
+        if(origin.elementSheet){
+          row.append(button('查看拆分并批量替换',()=>sheetSuite.review(cell)),button('下载完整拼板',()=>actions.download(cell.result,'元素拼板.png')),
+            el('small','一次生成 '+origin.elementSheet.cells.length+' 个元素，按固定分区拆分。确认后替换游戏贴图，可撤销最近批次。'));
+          holder.append(row);continue;
+        }
         if(p){
           const apply=button(game?'应用到元素':'应用成图',()=>{
             if(p!==applyPath(origin))throw Error('画布已变化，请重新选择原始素材');
@@ -1305,18 +1314,20 @@ const pathKey='workstation-path:'+owner.id;
       entry.title=path;holder.append(entry);
     }
   }
-  assetSuite=assetTools({$,owner,actions,current,context:()=>({db:state.db,catalog,intake:state.intake,prompt:$('prompt').value,guides:state.guides.map((blob,i)=>({id:crypto.randomUUID(),blob,name:blob.name,number:i+1,enabled:true})),
-    identity:state.storageKey||owner.id+':'+(state.source?.name||'')+':'+state.source?.files.size}),
-    readOriginal:fetchArtOriginal,importProject:(file,name)=>load(()=>readFiles([file]),name),notify:message,
-    async commit(changes,note){
+  const assetContext=()=>({db:state.db,catalog,intake:state.intake,prompt:$('prompt').value,guides:state.guides.map((blob,i)=>({id:crypto.randomUUID(),blob,name:blob.name,number:i+1,enabled:true})),
+    identity:state.storageKey||owner.id+':'+(state.source?.name||'')+':'+state.source?.files.size});
+  async function commitAssetChanges(changes,note){
       const db=state.db,previous=new Map(db.changes),oldBatch=state.lastBatch,entries=[];
       for(const [key,blob]of changes)entries.push({key,before:db.changes.get(key)||null,hash:await fingerprint(blob)});
       for(const [key,blob]of changes)db.changes.set(key,blob);
       state.lastBatch={entries};
       try{await saveChanges()}catch(error){db.changes=previous;state.lastBatch=oldBatch;throw error}
       await refreshBatchView(note);
-    }
-  });
+  }
+  assetSuite=assetTools({$,owner,actions,current,context:assetContext,
+    readOriginal:fetchArtOriginal,importProject:(file,name)=>load(()=>readFiles([file]),name),notify:message,commit:commitAssetChanges});
+  sheetSuite=elementSheetTools({$,owner,actions,current,context:assetContext,readOriginal:fetchArtOriginal,
+    commit:commitAssetChanges,preview:(blob,title)=>assetSuite.preview(blob,title),notify:message});
   active={owner,detach,refresh};
   $('prompt').value=state.prompt;$('prompt').oninput=e=>state.prompt=e.target.value;
   $('count').value=state.count;$('count').required=true;$('count').oninput=e=>{state.count=e.target.validity.valid?e.target.valueAsNumber||1:1;syncActions()};

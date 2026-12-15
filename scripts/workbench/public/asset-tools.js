@@ -367,7 +367,7 @@ export function assetTools({$,owner,actions,current,context,readOriginal,importP
   finally{ticking=false;if(current())planStatus()}
  }
  const timer=setInterval(queueTick,1400);
- return {refresh(){
+ return {preview:openPreview,refresh(){
   const {catalog,intake}=ctx();
   for(const key of ['global-generate','global-apply'])$(key).disabled=!catalog;
   $('intake-export').hidden=$('intake-preview').hidden=$('intake-report-open').hidden=!intake;
