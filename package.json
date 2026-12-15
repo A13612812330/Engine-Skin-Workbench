@@ -1,0 +1,16 @@
+{
+  "name": "engine-skin-workbench",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Deployable HTML workbench and Codex skill for multi-engine asset reskinning",
+  "license": "MIT",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "setup": "node scripts/workstation.cjs setup --project-dir workspace --open no",
+    "start": "node scripts/workstation.cjs open --project-dir workspace --open no",
+    "build": "node scripts/workstation.cjs build --project-dir workspace",
+    "doctor": "node scripts/workstation.cjs doctor",
+    "deps": "node scripts/setup-deps.cjs --project-dir workspace",
+    "test": "node --test tests/workbench.test.cjs"
+  }
+}

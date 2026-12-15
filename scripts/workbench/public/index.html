@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Engine Skin Workbench · 多引擎换皮工作台</title><link rel="icon" href="data:,">
+<link rel="stylesheet" href="/engines.css">
+<link rel="stylesheet" href="/editor/codemirror.css">
+<link rel="stylesheet" href="/editor/exml-editor.css">
+<link rel="stylesheet" href="/editor/exml-property-parity.css">
+<link rel="stylesheet" href="/editor/exml-canvas-parity.css">
+<link rel="stylesheet" href="/editor/exml-inline.css">
+<link rel="stylesheet" href="/studio.css">
+</head><body class="skin-mode"><div id="engines"></div>
+<div hidden><button id="editExml" class="ee-icon" title="展开设计器" aria-label="展开设计器"><i data-lucide="maximize-2"></i></button><span id="status"></span></div>
+<dialog id="exmlEditorDialog" class="exml-editor" aria-label="EXML 设计器">
+  <div class="ee-home-heading" id="eeHomeHeading">
+    <div class="ee-home-title">
+      <strong id="eeHomeSkinName"></strong>
+      <select id="eeHomeSkinSelect" aria-label="切换主皮肤或子皮肤" hidden></select>
+      <button id="eeExportSkin" type="button" title="导出当前修改的皮肤和勾选的已确认资源" disabled><i data-lucide="download" aria-hidden="true"></i><span>导出本皮肤修改</span></button>
+      <small id="eeHomeSkinSource"></small>
+    </div>
+    <div class="ee-home-controls" id="eeHomeControls">
+      <button id="eeHomeReload" title="刷新当前皮肤"><i data-lucide="refresh-cw"></i></button>
+    </div>
+  </div>
+  <div class="ee-titlebar">
+    <button class="ee-icon ee-left-toggle" id="eeLeftToggle" title="皮肤文件" aria-label="皮肤文件"><i data-lucide="panel-left"></i></button>
+    <strong class="ee-file" id="eeFileName">EXML 设计器</strong><span class="ee-badge" id="eeDirtyBadge">已保存</span>
+    <button class="ee-icon" id="eeUndo" title="撤销 (Ctrl+Z)" aria-label="撤销"><i data-lucide="undo-2"></i></button>
+    <button class="ee-icon" id="eeRedo" title="重做 (Ctrl+Y)" aria-label="重做"><i data-lucide="redo-2"></i></button>
+    <button id="eeSave" class="ee-icon" title="保存" aria-label="保存"><i data-lucide="save"></i></button>
+    <button class="ee-icon" id="eeClose" title="关闭设计器" aria-label="关闭设计器"><i data-lucide="x"></i></button>
+  </div>
+  <div class="ee-toolbar">
+    <button class="ee-icon" id="eeSelectTool" title="选择工具 (V)" aria-label="选择工具"><i data-lucide="mouse-pointer-2"></i></button>
+    <button class="ee-icon" id="eePanTool" title="平移工具 (H)" aria-label="平移工具"><i data-lucide="hand"></i></button>
+    <button class="ee-icon" id="eeGrid" title="显示网格" aria-label="显示网格" aria-pressed="false"><i data-lucide="grid-2x2"></i></button>
+    <button class="ee-icon" id="eeSnap" title="吸附到网格与组件" aria-label="吸附到网格与组件" aria-pressed="true"><i data-lucide="magnet"></i></button>
+    <button class="ee-icon" id="eeScale9" title="九宫格切片" aria-label="九宫格切片"><i data-lucide="scaling"></i></button>
+    <span class="ee-divider ee-arrange-toolbar"></span>
+    <button class="ee-icon ee-arrange-toolbar" data-ee-align="left" title="左对齐" aria-label="左对齐"><i data-lucide="align-start-vertical"></i></button>
+    <button class="ee-icon ee-arrange-toolbar" data-ee-align="hcenter" title="水平居中对齐" aria-label="水平居中对齐"><i data-lucide="align-center-vertical"></i></button>
+    <button class="ee-icon ee-arrange-toolbar" data-ee-align="right" title="右对齐" aria-label="右对齐"><i data-lucide="align-end-vertical"></i></button>
+    <button class="ee-icon ee-arrange-toolbar" data-ee-align="top" title="顶部对齐" aria-label="顶部对齐"><i data-lucide="align-start-horizontal"></i></button>
+    <button class="ee-icon ee-arrange-toolbar" data-ee-align="vcenter" title="垂直居中对齐" aria-label="垂直居中对齐"><i data-lucide="align-center-horizontal"></i></button>
+    <button class="ee-icon ee-arrange-toolbar" data-ee-align="bottom" title="底部对齐" aria-label="底部对齐"><i data-lucide="align-end-horizontal"></i></button>
+    <span class="ee-spacer"></span>
+    <button class="ee-icon" id="eeZoomOut" title="缩小" aria-label="缩小"><i data-lucide="zoom-out"></i></button>
+    <select id="eeZoom" title="缩放"><option value="fit">适应</option><option value=".5">50%</option><option value=".75">75%</option><option value="1">100%</option><option value="1.5">150%</option></select>
+    <button class="ee-icon" id="eeZoomIn" title="放大" aria-label="放大"><i data-lucide="zoom-in"></i></button>
+    <button class="ee-icon" id="eeZoomRestore" title="恢复适应窗口" aria-label="恢复适应窗口"><i data-lucide="scan"></i></button>
+    <button class="ee-icon ee-layers-toggle" id="eeLayersToggle" title="图层面板" aria-label="图层面板"><i data-lucide="layers-3"></i></button>
+    <button class="ee-icon ee-right-toggle" id="eeRightToggle" title="属性面板" aria-label="属性面板"><i data-lucide="panel-right"></i></button>
+  </div>
+  <div class="ee-body">
+    <aside class="ee-files" aria-label="皮肤文件">
+      <div class="ee-section-title"><i data-lucide="files"></i><strong>皮肤文件</strong><small id="eeFileCount"></small></div>
+      <input class="ee-layer-search" id="eeFileSearch" placeholder="搜索皮肤..." aria-label="搜索皮肤">
+      <div class="ee-files-list" id="eeFiles" role="tree" aria-label="项目皮肤"></div>
+      <div class="ee-palette" hidden>
+        <details open><summary>控件</summary><div class="ee-components">
+          <button data-ee-component="Image">图像</button><button data-ee-component="Label">文本</button>
+          <button data-ee-component="Button">按钮</button><button data-ee-component="BitmapLabel">位图文本</button>
+          <button data-ee-component="CheckBox">复选框</button><button data-ee-component="RadioButton">单选框</button>
+          <button data-ee-component="ProgressBar">进度条</button><button data-ee-component="Scroller">滚动容器</button>
+          <button data-ee-component="List">列表</button><button data-ee-component="DataGroup">数据容器</button>
+          <button data-ee-component="Component">自定义组件</button>
+        </div></details>
+        <details open><summary>布局</summary><div class="ee-components">
+          <button data-ee-component="Group">容器 Group</button><button data-ee-component="Rect">矩形</button>
+          <button data-ee-component="HGroup">横向排列</button><button data-ee-component="VGroup">纵向排列</button>
+        </div></details>
+        <details><summary>资源</summary><input id="eeResourceSearch" placeholder="查找已用资源..." aria-label="查找已用资源"><div class="ee-resources" id="eeResources"></div></details>
+      </div>
+    </aside>
+    <section class="ee-center" data-mode="design">
+      <div class="ee-file-tabs" id="eeFileTabs" role="tablist" aria-label="已打开的皮肤"></div>
+      <div class="ee-design" id="eeDesign">
+        <canvas class="ee-ruler-x" id="eeRulerX" height="20" aria-hidden="true"></canvas>
+        <canvas class="ee-ruler-y" id="eeRulerY" width="20" aria-hidden="true"></canvas>
+        <div class="ee-viewport" id="eeViewport"><div class="ee-mat" id="eeMat"><div class="ee-artboard" id="eeArtboard">
+          <div class="ee-render-viewport"><canvas id="eeRenderFrame" aria-label="实时设计预览"></canvas></div>
+          <div class="ee-grid" id="eeGridLayer"></div><div class="ee-overlay" id="eeOverlay" tabindex="0" aria-label="界面设计画布"></div>
+        </div></div></div>
+      </div>
+      <div class="ee-source" id="eeSource" hidden>
+        <div class="ee-source-head"><span>EXML 源码 · 语法检查与格式保持</span>
+          <button class="ee-icon" id="eeFormat" title="格式化 XML" aria-label="格式化 XML"><i data-lucide="align-left"></i></button>
+        </div><textarea id="eeCode"></textarea><pre class="ee-source-error" id="eeSourceError" hidden></pre>
+      </div>
+      <section class="ee-animation" id="eeAnimation" hidden></section>
+      <div class="ee-statebar" id="eeStateBar" aria-label="皮肤状态">
+        <span class="ee-state-caption">状态</span>
+        <button class="ee-icon" id="eeAddState" title="新建状态" aria-label="新建状态"><i data-lucide="plus"></i></button>
+        <button class="ee-icon ee-state-scroll" id="eeStatePrevious" type="button" title="查看前面的状态" aria-label="查看前面的状态" hidden><i data-lucide="chevron-left"></i></button>
+        <div class="ee-state-tabs" id="eeStateTabs" role="tablist" aria-label="选择皮肤状态">
+          <button id="eeAllStates" type="button" role="tab" data-state-mode="all" data-state="" aria-selected="true">所有状态</button>
+        </div>
+        <button class="ee-icon ee-state-scroll" id="eeStateNext" type="button" title="查看后面的状态" aria-label="查看后面的状态" hidden><i data-lucide="chevron-right"></i></button>
+        <div class="ee-state-actions">
+          <button class="ee-icon" id="eeRenameState" title="重命名状态，也可双击状态标签" aria-label="重命名状态"><i data-lucide="pencil"></i></button>
+          <button class="ee-icon" id="eeStartState" title="设为初始状态" aria-label="设为初始状态"><i data-lucide="star"></i></button>
+          <button class="ee-icon" id="eeDeleteState" title="删除状态" aria-label="删除状态"><i data-lucide="trash-2"></i></button>
+        </div>
+        <select class="ee-state-legacy" id="eeState" aria-label="当前状态"><option value="">所有状态</option></select>
+        <label class="ee-state-legacy"><input type="checkbox" id="eeOnlyState"> 仅显示当前状态</label>
+      </div>
+    </section>
+    <aside class="ee-layer-panel" aria-label="图层面板">
+      <div class="ee-section-title"><i data-lucide="layers-3"></i><strong>图层</strong>
+        <button class="ee-icon" data-ee-order="front" title="置于顶层" aria-label="置于顶层"><i data-lucide="arrow-up-to-line"></i></button>
+        <button class="ee-icon" data-ee-order="up" title="上移一层" aria-label="上移一层"><i data-lucide="arrow-up"></i></button>
+        <button class="ee-icon" data-ee-order="down" title="下移一层" aria-label="下移一层"><i data-lucide="arrow-down"></i></button>
+        <button class="ee-icon" data-ee-order="back" title="置于底层" aria-label="置于底层"><i data-lucide="arrow-down-to-line"></i></button>
+      </div>
+      <input class="ee-layer-search" id="eeLayerSearch" placeholder="查找图层..." aria-label="查找图层">
+      <div class="ee-layers" id="eeLayers" role="tree" aria-label="界面图层"></div>
+    </aside>
+    <aside class="ee-right">
+      <div class="ee-section-title"><i data-lucide="sliders-horizontal"></i><strong id="eeSelectedTitle">属性面板</strong></div>
+      <div class="ee-inspector-tabs ee-section-title" role="tablist">
+        <button data-ee-inspector="common" class="is-active" role="tab">属性面板</button>
+        <button data-ee-inspector="category" role="tab">分类属性</button>
+        <button data-ee-inspector="all" role="tab">所有属性</button>
+      </div>
+      <div class="ee-selection-title" id="eeSelectionTitle">未选择组件</div>
+      <div class="ee-inspector" id="eeInspector"></div>
+      <details class="ee-history" open><summary>属性历史</summary><div id="eeHistory"></div></details>
+    </aside>
+  </div>
+  <div class="ee-conflict-actions" id="eeConflict" hidden><span>文件已在其他位置修改。当前草稿已保留，可载入最新版本重新编辑。</span><button id="eeReloadLatest">载入最新版本</button><button id="eeKeepDraft">保留我的草稿</button></div>
+  <pre class="ee-warnings" id="eeWarnings" hidden></pre>
+  <div class="ee-context-menu" id="eeContextMenu" hidden></div>
+  <section class="ee-operation-log" id="eeOperationLog" aria-label="操作日志">
+    <div class="ee-log-heading"><strong>操作日志</strong><small id="eeLogCount">0 条</small>
+      <button class="ee-icon" id="eeCopyLog" title="复制日志" aria-label="复制日志"><i data-lucide="copy"></i></button>
+      <button class="ee-icon" id="eeClearLog" title="清空日志" aria-label="清空日志"><i data-lucide="trash-2"></i></button>
+    </div>
+    <div class="ee-log-list" id="eeLogList" role="log" aria-live="polite"><div class="ee-log-empty">暂无报错</div></div>
+  </section>
+  <footer class="ee-status"><span class="ee-status-message" id="eeStatus">就绪</span><span class="ee-status-position" id="eePosition">x: 0 · y: 0 · 100%</span></footer>
+</dialog>
+<dialog id="eeStateDialog" class="ee-small-dialog"><form method="dialog"><h3 id="eeStateDialogTitle">新建状态</h3><label>状态名称<input id="eeStateName" pattern="[A-Za-z_][A-Za-z0-9_]*" required></label><label id="eeStateSourceField">创建方式<select id="eeStateSource" aria-label="复制来源"></select></label><label id="eeStateInitialField"><input type="checkbox" id="eeStateInitial">设为初始状态</label><p id="eeStateDialogError" class="ee-dialog-error" role="alert" hidden></p><div class="ee-dialog-actions"><button id="eeStateCancel" type="button">取消</button><button id="eeStateConfirm" type="submit" value="ok">确定</button></div></form></dialog>
+<dialog id="eeNineDialog" class="ee-small-dialog ee-nine-dialog" aria-label="九宫格切片"><h3>九宫格切片</h3>
+  <div class="ee-slice-toolbar"><label><input type="checkbox" id="eeSliceEnabled">启用九宫格</label><span id="eeSliceDimensions"></span>
+    <button class="ee-icon" id="eeSliceZoomOut" title="缩小" aria-label="九宫格缩小"><i data-lucide="zoom-out"></i></button>
+    <span id="eeSliceZoomValue">100%</span><button class="ee-icon" id="eeSliceZoomIn" title="放大" aria-label="九宫格放大"><i data-lucide="zoom-in"></i></button>
+    <button class="ee-icon" id="eeSliceFit" title="适应窗口" aria-label="九宫格适应窗口"><i data-lucide="scan"></i></button></div>
+  <div class="ee-slice-viewport" id="eeSliceViewport"><div class="ee-slice-mat" id="eeSliceMat"><div class="ee-slice-image" id="eeSliceImage"><img id="eeSlicePreview" alt="九宫格预览" draggable="false"></div></div></div><div class="ee-slice-values">
+  <label>左<input id="eeSliceLeft" type="number" min="0" step="1"></label><label>上<input id="eeSliceTop" type="number" min="0" step="1"></label>
+  <label>宽<input id="eeSliceWidth" type="number" min="0" step="1"></label><label>高<input id="eeSliceHeight" type="number" min="0" step="1"></label></div>
+  <p id="eeSliceError" class="ee-dialog-error" role="alert" hidden></p>
+  <div class="ee-slice-result"><canvas id="eeSliceResult" width="440" height="110" aria-label="九宫格拉伸预览"></canvas></div>
+  <div class="ee-dialog-actions"><button id="eeSliceClear">清除切片</button><button id="eeSliceCancel">取消</button><button id="eeSliceApply">应用</button></div></dialog>
+
+<dialog id="previewResult"><form method="dialog"><button>关闭</button></form><img alt="生成结果"></dialog>
+<script src="/vendor/fflate.js"></script>
+<script src="/editor/lucide.js"></script>
+<script src="/editor/codemirror.js"></script>
+<script src="/editor/xml.js"></script>
+<script src="/editor/closetag.js"></script>
+<script src="/editor/matchtags.js"></script>
+<script src="/editor/xml-fold.js"></script>
+<script src="/editor/exml-model.js"></script>
+<script src="/editor/exml-geometry.js"></script>
+<script src="/editor/exml-property-dialogs.js"></script>
+<script type="module" src="/studio.js"></script></body></html>

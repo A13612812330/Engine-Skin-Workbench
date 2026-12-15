@@ -1,0 +1,90 @@
+# Engine Skin Workbench
+
+可直接搭建的 HTML 多引擎换皮工作台，也是可安装的 Codex Skill。包含资源导入、图层和属性编辑、本地 Codex 连接、全局美术生成、**主画布局部精修**，以及按来源导出替换资源。
+
+![Engine Skin Workbench 内置示例](docs/workbench.png)
+
+## 快速搭建
+
+需要 **Node.js 22+**，页面本身无需 npm install。
+
+```bash
+git clone https://github.com/A13612812330/Engine-Skin-Workbench.git
+cd Engine-Skin-Workbench
+npm run setup
+```
+
+打开命令返回的 URL，默认从 `http://127.0.0.1:4307/#engines` 查找可用端口。之后用 `npm start` 继续。输出 HTML、服务端、启动器和项目技能位于 workspace。
+
+自定义部署目录：
+
+```bash
+node scripts/workstation.cjs setup --project-dir "<部署目录>" --open no
+```
+
+仅生成文件用 build；之后在部署目录 `node workstation.cjs open --open no` 或双击「启动工作台.cmd」。本机 Node 服务负责文件与 Codex 连接，GitHub Pages 不能替代。
+
+## 安装为 Codex Skill
+
+Windows 双击 **安装并搭建.cmd**，或执行：
+
+```bash
+node scripts/install.cjs "<部署目录>" --no-browser
+```
+
+安装到 `$CODEX_HOME/skills/engine-skin-workbench`；未设置时是 `~/.codex/skills/engine-skin-workbench`。不同版本会保留并停止。也可将完整仓库复制到该目录，重启或新建 Codex 会话后调用：
+
+```text
+用 $engine-skin-workbench 帮我搭建 HTML 工作台并连接本地 Codex。
+```
+
+## 连接本地 Codex
+
+复用本机 Codex CLI、账号或提供方配置，无需将 API 密钥复制到网页。
+
+```bash
+npm install -g @openai/codex
+codex login
+npm run doctor
+```
+
+已经配置的用户直接 doctor，自定义提供方按自己的配置鉴权。页面点击「检测连接」核对。需要支持图片生成的模型；自检不创建生图，实际生成使用当前账号或提供方额度。
+
+非默认入口可设 ENGINE_SKIN_CODEX 为可执行文件或入口 JS，ENGINE_SKIN_MODEL 指定已列出的模型，兼容 ART_WORKFLOW_CODEX / ART_WORKFLOW_MODEL。见[运行手册](references/runbook.md)。
+
+## 资源解析依赖
+
+Python 3.10+ 用于本机目录、包文件、H5 采集与重建：
+
+```bash
+npm run deps
+```
+
+安装到 workspace/.runtime/python，安装后重启工作台。已有环境设 ENGINE_SKIN_PYTHON，无需重复安装。页面、示例和 Codex 连接不依赖 Python。
+
+## 工作流程
+
+1. 导入文件、目录、包或 H5 链接，查看解析报告。
+2. 编辑图层/属性，替换素材，或核对清单后提交全局生图。
+3. 点击局部精修，在**主画布**用矩形或套索圈选。
+4. 批量应用成图，支持暂停、刷新恢复及撤销；导出补丁或重建来源副本。
+
+| 来源 | 已实现 | 仍需验证或原工具 |
+|---|---|---|
+| Egret / Cocos Creator | 支持范围内的静态布局、属性和图片 | 运行时逻辑、复杂组件 |
+| libGDX | 文本图集、图片及衍生布局 | 场景还原、图集重打 |
+| 目录 / ZIP / H5 | 图片、来源映射、静态采集、HTML 副本 | 动态、外域和后端资源 |
+| APK / AAB | 图片、内部 Unity 纹理、未签名副本 | 对齐、签名、设备运行 |
+| Unity | Texture2D 提取、替换和容器重建 | 编码/版本、实际场景 |
+| ASAR / Godot PCK | ASAR、未加密 PCK v1/v2 解析重打 | 外层签名、加密、专用纹理 |
+| EXE | ZIP / 7z / PE 图片静态提取 | 原生程序回写、安装器重建 |
+
+引擎识别不等于完整恢复，Unreal 专有封包等列入未解析报告。详见[能力边界](references/adapters.md)。原始输入保持不变，改动另行导出。
+
+## 验证与许可
+
+`npm test` 验证全新搭建、重复构建保护、插件、HTTP 页面及来源限制。页面和主画布精修另经隔离浏览器测试，模型响应模拟，不在自动测试中消耗生图额度。
+
+可选浏览器测试 `node tests/ui-smoke.cjs` 需要额外安装 playwright 和测试浏览器，并配置解析用 Python。默认使用 Edge，ENGINE_SKIN_BROWSER 可指定 Playwright 浏览器通道。运行会刷新内置示例截图，不读取个人游戏素材。
+
+MIT 许可；第三方组件见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。仓库不含个人游戏素材、运行数据、账号或密钥。

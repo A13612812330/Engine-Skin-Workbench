@@ -1,0 +1,4 @@
+interface:
+  display_name: "Engine Skin Workbench"
+  short_description: "自动搭建多引擎 HTML 工作台，连接本机 Codex 生图和局部精修"
+  default_prompt: "用 $engine-skin-workbench 搭建 HTML 工作台，检查九个插件和本地 Codex 连接。"
