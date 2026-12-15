@@ -14,6 +14,15 @@ async function prepareMain(file){
   const image=await bitmap(file);
   return {name:file.name,preview:await png(image),width:image.width,height:image.height};
 }
+async function generationImageURL(blob,label='图片'){
+  // ZIP entries and old saved references may have an empty or incorrect MIME type.
+  // Decode the actual pixels instead of trusting Blob.type, then send a real PNG.
+  let image;
+  try{image=await bitmap(blob)}catch{throw Error(label+'：无法读取图片内容，请重新选择 PNG/JPEG/WebP 图片')}
+  const encoded=await png(image);
+  if(encoded.size>16*1024*1024)throw Error(label+'：转换后超过 16 MB，请缩小图片后重试');
+  return dataURL(encoded);
+}
 function openResult(run,cell){
   const box=$('previewResult'),img=box.querySelector('img');
   img.src=URL.createObjectURL(cell.result);box.onclose=()=>URL.revokeObjectURL(img.src);box.showModal();
@@ -125,7 +134,7 @@ async function refineReferences(run,input){
   for(const [name,referenceKind,blob] of [['替换前底板','refine-underlay',underlay],['新素材位置层','refine-overlay',overlay]]){
     if(!blob)continue;
     const input=await inputImage(blob,run.area);
-    if(input.size<=16*1024*1024)refs.push({name,referenceKind,png:await dataURL(input)});
+    if(input.size<=16*1024*1024)refs.push({name,referenceKind,png:await generationImageURL(input,name)});
   }
   if(run.refineRound>1||run.settings.editRegions?.some(region=>region.points)){
     const {image}=await decoded(input),guide=canvas(image.width,image.height),ctx=guide.getContext('2d');
@@ -140,15 +149,15 @@ async function refineReferences(run,input){
       ctx.fillStyle='#fff';ctx.fillText(String(index+1),left+scale,top+scale/2);
     }
     const marked=await png(guide);
-    if(marked.size<=16*1024*1024)refs.push({name:'编号选区参考',referenceKind:'refine-selection',png:await dataURL(marked)});
+    if(marked.size<=16*1024*1024)refs.push({name:'编号选区参考',referenceKind:'refine-selection',png:await generationImageURL(marked,'编号选区参考')});
   }
   for(const ref of run.refineRefs||[]){
-    refs.push({name:`参考图${ref.number} · ${ref.name}`,referenceKind:'refine-user-style',png:await dataURL(ref.blob)});
+    refs.push({name:`参考图${ref.number} · ${ref.name}`,referenceKind:'refine-user-style',png:await generationImageURL(ref.blob,ref.name||'精修参考图')});
   }
   return refs;
 }
 async function generationInput(before,area){
-  const input=await inputImage(before,area),preview=await dataURL(input);
+  const input=await inputImage(before,area),preview=await generationImageURL(input,'主图');
   const digest=await crypto.subtle.digest('SHA-256',await before.arrayBuffer());
   const baseHash=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
   return {input,preview,baseHash};
@@ -166,9 +175,9 @@ async function submit(owner,run,requested=run.cells){
       submitting=cell;
       const before=cell.main?.preview||run.before;
       const {input,preview,baseHash}=run.refine?(sharedInput??=await generationInput(before,run.area)):await generationInput(before,run.area);
-      const references=run.refine?(sharedReferences??=await refineReferences(run,input)):await Promise.all((cell.references||(cell.reference?[cell.reference]:[])).map(async ref=>({name:ref.number?`参考图${ref.number} · ${ref.name}`:ref.name,focus:ref.focus||'',png:await dataURL(ref.blob)})));
+      const references=run.refine?(sharedReferences??=await refineReferences(run,input)):await Promise.all((cell.references||(cell.reference?[cell.reference]:[])).map(async ref=>({name:ref.number?`参考图${ref.number} · ${ref.name}`:ref.name,focus:ref.focus||'',png:await generationImageURL(ref.blob,ref.name||'参考图')})));
       const prior=run.sequential&&run.cells.find(item=>item.task===cell.task&&item.variation===cell.variation-1)?.result;
-      if(prior&&prior.size<=16*1024*1024)references.push({name:'同任务上一张候选',referenceKind:'variant-contrast',png:await dataURL(prior)});
+      if(prior&&prior.size<=16*1024*1024)references.push({name:'同任务上一张候选',referenceKind:'variant-contrast',png:await generationImageURL(prior,'同任务上一张候选')});
       const lassoNote=run.refine&&run.settings.editRegions?.some(region=>region.points)?'\n带编号的套索蓝线是实际修补边界，对应矩形坐标只用于定位。只修改轮廓内要修的像素，避免让文字或控件跨出轮廓。':'';
       const numberedRefs=run.refine?[]:references.flatMap((ref,index)=>/^参考图\d+ · /.test(ref.name)?[`第 ${index+2} 张输入图片对应「${ref.name}」`]:[]);
       const repairRefs=references.flatMap((ref,index)=>ref.referenceKind==='refine-user-style'?[`第 ${index+2} 张输入图片对应「${ref.name}」`]:[]);

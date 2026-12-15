@@ -11,6 +11,10 @@ async function main(){
  const id=k=>p.locator('#eng-'+k),errors=[],requests=[],images=new Map();p.setDefaultTimeout(25000);p.on('pageerror',e=>errors.push(e.message));
  await p.route('**/api/codex/jobs',async route=>{
   const input=route.request().postDataJSON(),name='sheet-'+(requests.length+1);requests.push(input);
+  for(const value of [input.preview,...(input.references||[]).map(ref=>ref.png)]){
+   assert.match(value,/^data:image\/png;base64,/,'every submitted image must use PNG MIME');
+   assert.equal(Buffer.from(value.split(',')[1],'base64').subarray(0,8).toString('hex'),'89504e470d0a1a0a','MIME must match real PNG bytes');
+  }
   const data=await p.evaluate(async preview=>{
    const source=await(await fetch(preview)).blob(),image=await createImageBitmap(source),c=document.createElement('canvas');c.width=image.width;c.height=image.height;
    const g=c.getContext('2d'),colors=['#ff0000','#00ff00','#0000ff','#ff00ff'];
@@ -50,6 +54,7 @@ async function main(){
   await p.waitForFunction(()=>document.querySelector('#eng-sheet').open&&!document.querySelector('#eng-sheet-apply').hidden&&!document.querySelector('#eng-sheet-apply').disabled,null,{timeout:60000});
   assert.equal(requests.length,1,'four elements must use exactly one image job');
   assert.equal(requests[0].designMode,'asset-sheet');assert.equal(requests[0].sheetCells.length,4);assert.equal(requests[0].references.length,1,'current page is a style reference');
+  assert.ok(/^data:image\/png;base64,/.test(requests[0].references[0].png),'ZIP snapshot references must carry PNG MIME instead of application/octet-stream');
   assert.match(await id('sheet-status').innerText(),/已自动拆分 4 张/);assert.equal(await p.locator('#eng-sheet-list input:checked').count(),4);
   await p.getByRole('button',{name:'放大原始素材 · Element 1',exact:true}).click();await p.waitForFunction(()=>document.querySelector('#eng-asset-preview-image').naturalWidth===16);await p.keyboard.press('Escape');assert(await id('sheet').isVisible());
   await id('sheet-apply').click();await p.waitForFunction(()=>!document.querySelector('#eng-sheet').open);await p.reload();
@@ -96,7 +101,23 @@ async function main(){
   await p.locator('#eng-generated-list article>button').first().click();await p.waitForFunction(()=>!document.querySelector('#eng-generated').open);
   await id('art-filter').selectOption('changed');assert.equal(await p.locator('#eng-art-grid>button').count(),1);
   await id('art-close').click();await id('page-deselect').click();assert.match(await id('run').innerText(),/开始生成/);assert.deepEqual(errors,[]);
-  await p.screenshot({path:path.join(project,'passed.png')});console.log('PASS visible entry at 3 widths, preview selection, manual region persistence, one job / four crops, art result filter + single apply + undo, original zoom, colors/dimensions/alpha, reload/export, conflict protection, geometry/source rejection');
+  // Reproduce a saved failed job with old MIME, in this isolated test database only.
+  await p.evaluate(async()=>{
+   const {loadAll,save}=await import('/storage.js'),owner=(await loadAll()).find(p=>p.runs.length);
+   const run=owner.runs.find(r=>r.cells.some(c=>c.references?.length));
+   const wrong=async blob=>new Blob([await blob.arrayBuffer()],{type:'application/octet-stream'});
+   run.paused=true;
+   for(const cell of run.cells){
+    delete cell.result;cell.state='failed';cell.error='仅支持PNG/JPEG/WebP图片';
+    cell.main.preview=await wrong(cell.main.preview);
+    for(const ref of cell.references)ref.blob=await wrong(ref.blob);
+   }
+   run.before=await wrong(run.before);owner.runs=[run];await save(owner);
+  });
+  await p.reload();await id('queue').click();await p.locator('#eng-queued').getByRole('button',{name:'提交／重试',exact:true}).click();
+  await p.waitForFunction(()=>document.querySelectorAll('#eng-results [data-task] img').length>0,null,{timeout:60000});
+  assert.equal(requests.length,3,'saved failed sheet job retries after reload');assert.equal(requests[2].references.length,1);assert.deepEqual(errors,[]);
+  await p.screenshot({path:path.join(project,'passed.png')});console.log('PASS preview and sheet workflow, PNG MIME and actual bytes for all requests, saved failed job retry after reload');
  }catch(error){await p.screenshot({path:path.join(project,'failure.png')});console.error('Fixture',project,'errors',errors,'status',await id('sheet-status').textContent());throw error}
  finally{await browser.close()}
 }
