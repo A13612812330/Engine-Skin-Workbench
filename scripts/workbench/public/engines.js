@@ -1,5 +1,7 @@
 import {playPanel,setupPlay} from './play.js';
 import {sheetDialogs,elementSheetTools} from './element-sheet.js';
+import {generatedDialog,generatedAssets} from './generated-assets.js';
+import {previewElements} from './preview-elements.js';
 import {assetTools,assetDialogs,foldAssets} from './asset-tools.js';
 import {readWorkspace,storeWorkspace} from './storage.js';
 import {layoutBridge} from './editor/layout-bridge.js';
@@ -22,11 +24,12 @@ const layout=`<header class="sv-top">
 </header>
 ${assetDialogs}
 ${sheetDialogs}
+${generatedDialog}
 <dialog id="eng-art" aria-labelledby="eng-art-heading">
   <header><div><b id="eng-art-heading">美术资源</b><small id="eng-art-stats"></small></div><button id="eng-art-play" hidden>换皮试玩</button><button id="eng-art-export">导出图片替换包</button><button id="eng-art-batch-undo" disabled>撤销最近批次</button><button id="eng-art-close">关闭</button></header>
   <div class="art-bar"><input type="search" id="eng-art-query" placeholder="搜索名称、帧名、UUID 或路径…" aria-label="查找美术资源">
   <select id="eng-art-group" aria-label="选择资源包"></select>
-  <select id="eng-art-filter" aria-label="图片范围"><option value="">全部图片</option><option value="local">本地预览</option><option value="remote">在线预览</option><option value="multi">多包共用</option><option value="duplicate">重复素材</option><option value="changed">已替换</option></select>
+  <select id="eng-art-filter" aria-label="图片范围"><option value="">全部图片</option><option value="local">本地预览</option><option value="remote">在线预览</option><option value="multi">多包共用</option><option value="duplicate">重复素材</option><option value="changed">已替换</option><option value="generated">有生成结果</option></select>
   <label class="art-collapse" title="按同图候选折叠；已替换图片单独显示。全局生成前校验实际内容。"><input id="eng-art-collapse" type="checkbox">折叠相似素材</label></div>
   <div class="art-body"><section id="eng-art-grid" aria-label="图片列表"></section>
   <aside><div id="eng-art-preview"></div><b id="eng-art-name"></b>
@@ -34,6 +37,7 @@ ${sheetDialogs}
   <div id="eng-art-members-panel" hidden><label for="eng-art-members">同组成员（当前筛选）</label><select id="eng-art-members"></select><button id="eng-art-expand">展开此组</button><small>折叠只显示一个代表；替换当前图片仅修改所选成员，共用成图请用「批量替换同图」。</small></div>
   <button id="eng-art-edit" class="sv-primary" hidden title="打开当前贴图进行生图或局部精修，不自动提交任务">去生图</button>
   <button id="eng-art-batch" disabled>批量替换同图</button>
+  <button id="eng-art-generated" disabled>选择生成结果并替换</button><button id="eng-art-original" disabled>放大原始素材</button>
   <input type="file" accept="image/png" hidden id="eng-art-file">
   <details><summary>替换路径与帧名</summary><pre id="eng-art-targets"></pre></details>
   <small>整张贴图按原尺寸替换。图集和 Spine 贴图需保留排版及透明区域。导出仅含改图，不修改线上游戏。</small></aside></div>
@@ -77,6 +81,7 @@ ${sheetDialogs}
 <input hidden type="file" webkitdirectory multiple id="eng-directory">
 <input hidden type="file" multiple id="eng-files" accept=".zip,.apk,.aab,.exe,.asar,.pck,.assets,.bundle,.ab,.unity3d,.unityweb,.love,.jar,.atlas,.pack,.unity,.uxml,.ls,.lh,.fui,.tscn,.godot,.uproject,.uasset,.js,.html,.exml,.prefab,.fire,.scene,.meta,.json,.png,.jpg,.jpeg,.webp">
 <form id="eng-urlbar" hidden><input id="eng-url" required type="url" placeholder="输入 H5 网页、ZIP、界面文件或图片链接" aria-label="资源链接"><button>读取链接</button></form>
+<div class="eng-page-actions"><label>页面 <select id="eng-page-select" aria-label="元素预览页"></select></label><button id="eng-page-generate" class="sv-primary">整页元素一次生成</button><label><input id="eng-page-pick" type="checkbox" checked>预览点选</label><button id="eng-page-mark" disabled>标注选中元素</button><button id="eng-page-manage" disabled>选中元素成图/替换</button><button id="eng-page-deselect" disabled>取消选择</button><small id="eng-page-status" role="status">请选择预览页</small></div>
 <main class="eng-grid">
  <aside class="sv-tree">
   <button id="eng-catalog" hidden>美术资源</button>${playPanel}<label for="eng-filter">预览包</label><select id="eng-filter" aria-label="按引擎或工作包筛选"></select>
@@ -159,7 +164,7 @@ export async function enginePage(host,owner,actions){
   const defaults=()=>({prompt:'保留布局、文字、轮廓与透明区域，将画面调整为细腻的手绘冒险风格，统一光影与材质。',guides:[],count:1,history:[],tab:'layouts',query:'',chosen:[]});
   const state=views.get(owner)||defaults();
   views.set(owner,state);
-  let assetSuite=null,sheetSuite=null;
+  let assetSuite=null,sheetSuite=null,generatedSuite=null,elementOverlay=null,selectedElement=null;
   let view,seq=0,busy=false,tool='pointer',regions=[],drag=null,zoom=1,layerIndex=-1,showAll=false,showHistory=false;
   let matches=[],target,overlay,observer,frame,painting=0;
   const current=()=>active?.owner===owner&&active.detach===detach;
@@ -167,7 +172,7 @@ export async function enginePage(host,owner,actions){
   function url(blob){if(!links.has(blob))links.set(blob,URL.createObjectURL(blob));return links.get(blob)}
   function clearUrls(){for(const src of links.values())URL.revokeObjectURL(src);links.clear()}
   let detachPlay;
-  function detach(){host.querySelectorAll('.eng-refine-overlay').forEach(node=>node.remove());sheetSuite?.dispose();assetSuite?.dispose();if(batch.open)batch.close();for(const src of batchUrls.splice(0))URL.revokeObjectURL(src);detachPlay?.();releaseArtUrls();bridge.dispose();seq++;painting++;observer?.disconnect();clearUrls()}
+  function detach(){host.querySelectorAll('.eng-refine-overlay').forEach(node=>node.remove());elementOverlay?.dispose();generatedSuite?.dispose();sheetSuite?.dispose();assetSuite?.dispose();if(batch.open)batch.close();for(const src of batchUrls.splice(0))URL.revokeObjectURL(src);detachPlay?.();releaseArtUrls();bridge.dispose();seq++;painting++;observer?.disconnect();clearUrls()}
   function message(text,bad=false){
     if(!current())return;
     const notice=$('notice');
@@ -186,6 +191,7 @@ export async function enginePage(host,owner,actions){
   function refresh(){
     assetSuite?.refresh();
     sheetSuite?.refresh();
+    if(selectedArt&&art.open){const n=generatedSuite?.candidates(selectedArt).length||0;$('art-generated').disabled=!n;$('art-generated').textContent='选择生成结果并替换'+(n?' · '+n+' 张':'')}
     $('projects').replaceChildren(...actions.projects().map(p=>new Option(!p.workspaceKind&&p.name==='未命名项目'?'示例工程':p.name,p.id,false,p===owner)));
     if(state.db){
       const {engines,atlas,images,layouts,warnings}=state.db;
@@ -249,22 +255,44 @@ const entryFor=p=>catalog?.byPath.get(p);
   const isOnline=p=>!!entryFor(p)&&!entryFor(p).local;
   const imageTitle=p=>isOnline(p)?elementName(p)+'.'+entryFor(p).format:leaf(p);
   const canLocate=p=>state.db?.files.has(p)||isOnline(p);
+  function pageGroup(){
+    const mapped=catalog?.groups.find(g=>g.page===state.path||g.snapshot===state.path||g.items.some(r=>r.key===state.path));
+    if(mapped)return mapped;
+    if(view&&!view.raster){const items=[...new Set(view.refs)].map(p=>entryFor(p)).filter(Boolean);if(items.length)return {page:state.path,items}}
+  }
+  function pickElement(row){selectedElement=row;$('page-mark').disabled=!row;
+    $('page-manage').disabled=$('page-deselect').disabled=!row;
+    for(const b of $('elements').querySelectorAll('[data-element-key]'))b.setAttribute('aria-pressed',String(b.dataset.elementKey===row?.key));
+    syncActions();message(row?'已选择 '+(row.elementName||row.label)+' · 开始生成将仅生成此元素，可查看成图和替换':'已取消元素选择');
+  }
+  async function openElementArt(row){await $('catalog').onclick();if(art.open){$('art-query').value='';$('art-filter').value='';$('art-group').value='';redrawArt(row,true)}}
+  function mountElements(){
+    const group=pageGroup(),target=view?.raster?view.canvas:document.getElementById('eeRenderFrame'),holder=view?.raster?frame:document.getElementById('eeArtboard');
+    if(!group||group.page!==state.path&&group.snapshot!==state.path||!holder||tool!=='pointer'){elementOverlay?.clear();return}
+    if(target.width!==view.canvas.width||target.height!==view.canvas.height)return;
+    return elementOverlay?.mount({host:holder,target,items:group.items,page:group,nodes:view.nodes,resolve:s=>state.db.resolve(s,state.path),enabled:$('page-pick').checked});
+  }
   function elementList(){
     const box=$('elements');
-    const group=catalog?.groups.find(g=>g.page===state.path||g.snapshot===state.path||g.items.some(r=>r.local===state.path));
+    const group=pageGroup();
+    if(!group?.items.some(r=>r.key===selectedElement?.key))selectedElement=null;
+    $('page-mark').disabled=!selectedElement;
+    $('page-manage').disabled=$('page-deselect').disabled=!selectedElement;
+    $('page-generate').disabled=!group;$('page-generate').title=group?'一次生成 '+group.items.length+' 个元素':'请先选择布局页或导入带有元素映射的工程';
+    $('page-select').replaceChildren(...(catalog?.groups||[]).map(g=>new Option(leaf(g.page),g.page,false,g===group)));
+    if(!group)$('page-status').textContent='请先选择布局页；截图项目需提供元素映射';
     box.replaceChildren();box.hidden=!group;
     if(!group)return;
     const head=el('div'),isPage=group.page===state.path;
     head.append(el('b','可替换元素'));
-    head.append(button('整页元素一次生成',()=>sheetSuite.open(group)));
     if(!isPage)head.append(button('返回预览页',()=>locate(group.page)));
-    box.append(head,el('small',isPage?'点缩略图单独生图，或直接替换。':'只修改所选贴图，效果见「换皮试玩」。'));
+    box.append(head,el('small',isPage?'点击画布或下方缩略图选择元素；成图可从美术资源应用。':'只修改所选贴图，效果见「换皮试玩」。'));
     for(const r of group.items){
-      const path=r.local,row=el('div'),open=button('',()=>locate(path)),img=el('img');
-      open.title='单独编辑 '+r.elementName+' · '+path;
-      open.setAttribute('aria-pressed',String(path===state.path));
-      img.src=url(changed(path));img.alt='';
-      const name=el('span',r.elementName);
+      const path=r.key,row=el('div'),open=button('',()=>elementOverlay.select(r)),img=el('img');
+      open.title='选择 '+(r.elementName||r.label)+' · '+path;open.dataset.elementKey=path;
+      open.setAttribute('aria-pressed',String(selectedElement?.key===path));
+      img.src=artSrc(r);img.alt='';
+      const name=el('span',r.elementName||r.label);
       if(state.db.changes.has(path))name.append(el('small','已替换'));
       else if(r.paths.length>1)name.append(el('small',r.paths.length+' 个发布位置'));
       open.append(img,name);
@@ -278,7 +306,8 @@ const entryFor=p=>catalog?.byPath.get(p);
         input.click();
       });
       upload.title='上传同尺寸图片替换 '+r.elementName;
-      row.append(open,upload);box.append(row);
+      const manage=button('成图/替换',()=>openElementArt(r)),edit=button('生图',()=>locate(path));
+      row.append(open,manage,edit,upload);box.append(row);
     }
   }
   async function locate(path,origin){
@@ -350,7 +379,7 @@ const entryFor=p=>catalog?.byPath.get(p);
           apply.className='sv-primary';apply.title='替换 '+p;row.append(apply);
           if(game?.duplicates)row.append(button('批量替换同图',()=>openBatch(game,cell.result)));
           if(state.db.changes.has(p))row.append(button('恢复原图',()=>modify(p,null,leaf(p)+' 恢复原图')));
-        }else jump();
+        }else if(game)row.append(button('选择成图并替换元素',()=>generatedSuite.open(game)));else jump();
         row.append(button('下载',()=>actions.download(cell.result,imageTitle(origin.path).replace(/\.[^.]+$/,'')+'.png')));
         if(!related)row.append(el('small',canLocate(origin.path)?'请定位到原图后应用，避免覆盖其他素材。':'当前工程没有原图，仅可预览和下载。'));
         else if(!p)row.append(el('small','整页无法直接覆盖图层。请在「所用资源」勾选一张图片后生成。'));
@@ -450,6 +479,7 @@ const entryFor=p=>catalog?.byPath.get(p);
       snapshot?'仅预览截图 · 换游戏元素请点左侧缩略图':selected?leaf(selected):'完整界面 · '+leaf(state.path||'');
     $('run').disabled=!view||!target||(refine&&!regions.length);
     $('run').textContent=(refine?'开始精修':'开始生成')+' · '+(n*state.count)+' 张';
+    if(!refine&&selectedElement&&pageGroup()?.page===state.path){$('target').textContent='选中游戏元素 · '+(selectedElement.elementName||selectedElement.label);$('run').textContent='生成选中元素 · '+state.count+' 张'}
     $('download').disabled=!view||(isOnline(state.path)&&!state.db.changes.has(state.path));
     $('tip').textContent=refine?(regions.length?'已选 '+regions.length+' 处，选区外保留原像素':'在画布上拖动圈选精修范围'):'使用本机 Codex 额度，仅提交所选主图、参考图及提示词。';
     $('clear').disabled=$('refine-clear').disabled=!regions.length;
@@ -484,13 +514,14 @@ const entryFor=p=>catalog?.byPath.get(p);
   async function stage(){
     const id=++painting;
     host.querySelectorAll('.eng-refine-overlay').forEach(node=>node.remove());
+    elementOverlay?.clear();
     const native=view&&!view.raster;
     $('refine-panel').hidden=tool==='pointer';
     host.classList.toggle('show-native',native);
     host.querySelector('.sv-center').hidden=native;
     if(native&&tool==='pointer'){
       observer?.disconnect();overlay=frame=null;drag=null;regions=[];
-      target=document.getElementById('eeRenderFrame');syncActions();return;
+      target=document.getElementById('eeRenderFrame');syncActions();await mountElements();return;
     }
     observer?.disconnect();drag=null;regions=[];zoom=1;
     let canvas;
@@ -542,6 +573,7 @@ const entryFor=p=>catalog?.byPath.get(p);
     };
     overlay.onpointercancel=()=>{drag=null;drawOverlay()};
     syncActions();
+    await mountElements();
   }
 const bridge=layoutBridge(host,{
     projectKey:owner.id,
@@ -564,6 +596,7 @@ const bridge=layoutBridge(host,{
         }
         refs();
       }else if(previous!==singleImage())results();
+      if(tool==='pointer')mountElements()?.catch(error=>message(error.message,true));
     }
   });
   function inspect(){
@@ -614,6 +647,9 @@ const art=$('art'), grid=$('art-grid'),pageSize=36;
     $('art-detail').textContent='';
     $('art-edit').hidden=!row;
     $('art-batch').disabled=!row;
+    const generated=row?generatedSuite?.candidates(row).length||0:0;
+    $('art-generated').disabled=!generated;$('art-generated').textContent='选择生成结果并替换'+(generated?' · '+generated+' 张':'');
+    $('art-original').disabled=!row;
     $('art-batch').textContent='批量替换同图'+(row?' · '+sameRows(row).length+' 张':'');
     const members=row?.duplicates?filteredArt.filter(r=>r.duplicates===row.duplicates):[];
     $('art-members-panel').hidden=members.length<2;
@@ -624,6 +660,7 @@ const art=$('art'), grid=$('art-grid'),pageSize=36;
     if(!row)return;
     $('art-file').accept='image/'+(row.format==='jpg'?'jpeg':row.format);
     const img=artImage(row),token=artToken;
+    img.style.cursor='zoom-in';img.title='点击放大当前素材';img.onclick=wrap(async()=>assetSuite.preview(state.db.changes.get(row.key)||await fetchArtOriginal(row),'当前素材 · '+row.label));
     $('art-preview').append(img);
     const describe=()=>{
       if(token!==artToken||!img.naturalWidth)return;
@@ -638,7 +675,7 @@ const art=$('art'), grid=$('art-grid'),pageSize=36;
     const q=$('art-query').value.trim().toLowerCase(),group=$('art-group').value,filter=$('art-filter').value;
     const changed=state.db.changes;
     filteredArt=catalog.rows.filter(row=>(!group||row.groups.includes(group))&&(!q||row.search.includes(q))&&
-      (!filter||({changed:changed.has(row.key),local:!!row.local,remote:!row.local,multi:row.paths.length>1,duplicate:!!row.duplicates})[filter]));
+      (!filter||({generated:!!generatedSuite?.candidates(row).length,changed:changed.has(row.key),local:!!row.local,remote:!row.local,multi:row.paths.length>1,duplicate:!!row.duplicates})[filter]));
     artEntries=foldAssets(filteredArt,changed,$('art-collapse').checked,expandedArt);
     for(const entry of artEntries)if(entry.members.includes(preferred))entry.row=preferred;
     subset=artEntries.map(e=>e.row);
@@ -761,7 +798,8 @@ const art=$('art'), grid=$('art-grid'),pageSize=36;
           if(!row?.local||typeof spec.name!=='string')continue;
           row.elementName=spec.name.slice(0,64);items.push(row);
         }
-        if(items.length)catalog.groups.push({page:group.page,snapshot:group.snapshot,items});
+        const rects=Object.fromEntries(group.items.filter(s=>s?.rect&&typeof s.uid==='string').map(s=>[s.uid,s.rect]));
+        if(items.length)catalog.groups.push({page:group.page,snapshot:group.snapshot,items,rects});
       }
       $('art-group').replaceChildren(new Option('全部资源包',''),...[...groups].sort().map(g=>new Option(g,g)));
       $('catalog').textContent='美术资源 · '+rows.length;
@@ -1273,12 +1311,17 @@ const pathKey='workstation-path:'+owner.id;
     if(!$('count').reportValidity())return;
     const {path,chosen:assets,count}=state;
     if(!assets.length&&!view.raster)view.preview=await blobOf(target);
-    const files=(assets.length?assets:['']).map(p=>{
+    let files=(assets.length?assets:['']).map(p=>{
       const name=p?imageTitle(p):leaf(path).replace(/\.[^.]+$/,'.png');
       const blob=p?changed(p):view.preview;
       const file=new File([blob],name,{type:/\.webp$/i.test(name)?'image/webp':/\.png$/i.test(name)?'image/png':'image/jpeg'});
       return {file,origin:{fingerprint:view.fingerprints.get(p||path),path:p||path}};
     });
+    if(tool==='pointer'&&selectedElement&&pageGroup()?.page===state.path){
+      const row=selectedElement,db=state.db,original=await fetchArtOriginal(row),blob=db.changes.get(row.key)||original;
+      if(!current()||state.db!==db||state.path!==path)throw Error('项目或页面已切换，未提交生成');
+      files=[{file:new File([blob],imageTitle(row.key),{type:'image/'+(row.format==='jpg'?'jpeg':row.format)}),origin:{path:row.key,fingerprint:await fingerprint(original)}}];
+    }
     if(tool!=='pointer'&&!regions.length)throw Error('先在画布上选中要精修的范围');
     await guarded(async()=>{
       const guides=state.guides.map((blob,i)=>({id:crypto.randomUUID(),blob,name:blob.name,number:i+1,enabled:true}));
@@ -1328,6 +1371,16 @@ const pathKey='workstation-path:'+owner.id;
     readOriginal:fetchArtOriginal,importProject:(file,name)=>load(()=>readFiles([file]),name),notify:message,commit:commitAssetChanges});
   sheetSuite=elementSheetTools({$,owner,actions,current,context:assetContext,readOriginal:fetchArtOriginal,
     commit:commitAssetChanges,preview:(blob,title)=>assetSuite.preview(blob,title),notify:message});
+  generatedSuite=generatedAssets({$,owner,current,context:assetContext,sheets:sheetSuite,readOriginal:fetchArtOriginal,commit:commitAssetChanges,preview:(blob,title)=>assetSuite.preview(blob,title),notify:message});
+  elementOverlay=previewElements({context:()=>({...assetContext(),redraw:mountElements}),readOriginal:fetchArtOriginal,
+    save:async(db,key,blob)=>{const before=db.changes.get(key);db.changes.set(key,blob);try{await saveChanges()}catch(e){if(before)db.changes.set(key,before);else db.changes.delete(key);throw e}},notify:message,pick:pickElement,status:text=>$('page-status').textContent=text});
+  click('page-generate',()=>{const group=pageGroup();if(!group)throw Error('请先选择预览页');return sheetSuite.open(group)});
+  $('page-select').onchange=wrap(e=>locate(e.target.value));$('page-pick').onchange=wrap(mountElements);
+  click('page-mark',()=>elementOverlay.mark(selectedElement));
+  click('page-manage',()=>selectedElement&&openElementArt(selectedElement));
+  click('page-deselect',()=>elementOverlay.select(null));
+  click('art-generated',()=>generatedSuite.open(selectedArt));
+  click('art-original',async()=>{if(selectedArt)assetSuite.preview(await fetchArtOriginal(selectedArt),'原始素材 · '+selectedArt.label)});
   active={owner,detach,refresh};
   $('prompt').value=state.prompt;$('prompt').oninput=e=>state.prompt=e.target.value;
   $('count').value=state.count;$('count').required=true;$('count').oninput=e=>{state.count=e.target.validity.valid?e.target.valueAsNumber||1:1;syncActions()};

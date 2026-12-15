@@ -32,10 +32,19 @@ async function main(){
   const rows=paths.map((key,i)=>({uid:'00000000-0000-4000-8000-'+String(i).padStart(12,'0'),local:key,paths:[key],label:key,source:'test',frames:[],format:'png'}));
   const files=Object.fromEntries(paths.map((key,i)=>[key,Buffer.from(pictures[i],'base64')]));files[snapshot]=Buffer.from(pictures[4],'base64');
   files[page]=Buffer.from('<e:Skin xmlns:e="http://ns.egret.com/eui" width="32" height="28"><e:Image source="../snapshot.png" width="32" height="28"/></e:Skin>');
-  files['workstation.art.json']=Buffer.from(JSON.stringify({version:2,kind:'local-assets',base:'',rows,elementGroups:[{page,snapshot,items:rows.map((r,i)=>({uid:r.uid,name:'Element '+(i+1)}))}]}));
+  files['workstation.art.json']=Buffer.from(JSON.stringify({version:2,kind:'local-assets',base:'',rows,elementGroups:[{page,snapshot,items:rows.map((r,i)=>({uid:r.uid,name:'Element '+(i+1),...(i===0?{rect:{x:1,y:2,w:7,h:8}}:{})}))}]}));
   const fixture=Buffer.from(zip.zipSync(files));
   await p.route('**/api/local-demo',r=>r.fulfill({contentType:'application/zip',headers:{'X-Demo-Name':'sheet-fixture','X-Demo-Entry':page},body:fixture}));
   await p.reload();await p.getByRole('button',{name:'整页元素一次生成',exact:true}).waitFor();
+  await p.getByRole('button',{name:'选中元素 Element 1',exact:true}).click();
+  assert.equal(await p.locator('#eng-elements [data-element-key="assets/a.png"]').getAttribute('aria-pressed'),'true');
+  await p.locator('#eng-elements [data-element-key="assets/b.png"]').click();await id('page-mark').click();
+  const bounds=await p.locator('.eng-element-overlay').boundingBox();
+  await p.mouse.move(bounds.x+bounds.width*12/32,bounds.y+bounds.height*3/28);await p.mouse.down();
+  await p.mouse.move(bounds.x+bounds.width*18/32,bounds.y+bounds.height*11/28);await p.mouse.up();
+  await p.getByRole('button',{name:'选中元素 Element 2',exact:true}).waitFor();
+  await p.reload();await p.getByRole('button',{name:'选中元素 Element 2',exact:true}).waitFor();
+  for(const width of [1024,768,1600]){await p.setViewportSize({width,height:1000});assert(await id('page-generate').isVisible(),'batch entry visible at '+width)}
   await p.getByRole('button',{name:'整页元素一次生成',exact:true}).click();await p.waitForFunction(()=>!document.querySelector('#eng-sheet-generate').disabled);
   assert.equal(await p.locator('#eng-sheet-list input:checked').count(),4);await id('sheet-prompt').fill('Mock palette only');await id('sheet-generate').click();
   await p.waitForFunction(()=>document.querySelector('#eng-sheet').open&&!document.querySelector('#eng-sheet-apply').hidden&&!document.querySelector('#eng-sheet-apply').disabled,null,{timeout:60000});
@@ -55,6 +64,13 @@ async function main(){
   await id('art-close').click();await p.getByRole('button',{name:'查看拆分并批量替换',exact:true}).click();
   await p.waitForFunction(()=>document.querySelectorAll('#eng-sheet-list input:disabled').length===4);assert(await id('sheet-apply').isDisabled(),'existing applied edits are protected');await id('sheet-close').click();
   await id('catalog').click();await id('art-batch-undo').click();await id('art-filter').selectOption('changed');assert.equal(await p.locator('#eng-art-grid>button').count(),0,'undo works after reload');await id('art-close').click();
+  await id('catalog').click();await id('art-filter').selectOption('generated');assert.equal(await p.locator('#eng-art-grid>button').count(),4,'split results available in art library');
+  await id('art-original').click();await p.waitForFunction(()=>document.querySelector('#eng-asset-preview-image').naturalWidth>0);await p.keyboard.press('Escape');
+  await id('art-generated').click();await p.getByRole('button',{name:'使用此成图替换',exact:true}).waitFor();
+  await p.locator('#eng-generated').getByRole('button',{name:'放大原始素材',exact:true}).click();await p.waitForFunction(()=>document.querySelector('#eng-asset-preview-image').naturalWidth>0);await p.keyboard.press('Escape');
+  await p.getByRole('button',{name:'使用此成图替换',exact:true}).click();await p.waitForFunction(()=>!document.querySelector('#eng-generated').open);
+  await id('art-filter').selectOption('changed');assert.equal(await p.locator('#eng-art-grid>button').count(),1,'only selected element is replaced');
+  await id('art-batch-undo').click();await p.waitForFunction(()=>document.querySelectorAll('#eng-art-grid>button').length===0);assert.equal(await p.locator('#eng-art-grid>button').count(),0,'single generated apply is undoable');await id('art-close').click();
   // Source change detection and invalid output geometry must fail without applying anything.
   const guards=await p.evaluate(async()=>{
    const {makeSheet,splitSheet}=await import('/element-sheet.js'),source=document.createElement('canvas');source.width=source.height=8;source.getContext('2d').fillRect(1,1,6,6);const original=await new Promise(r=>source.toBlob(r));
@@ -65,7 +81,22 @@ async function main(){
    try{await splitSheet(blob,meta,new Map([['a',new Blob(['different'])]]))}catch(e){identity=e.message.includes('原始素材已变化')}
    return {geometry,identity};
   });assert.deepEqual(guards,{geometry:true,identity:true});assert.equal(requests.length,1);assert.deepEqual(errors,[]);
-  await p.screenshot({path:path.join(project,'passed.png')});console.log('PASS one job / four crops, correct colors and dimensions, alpha preserved, zoom, reload, export, conflict protection, persistent batch undo, invalid geometry/source rejection');
+  const matching=await p.evaluate(async()=>{
+   const {matchElement}=await import('/preview-elements.js'),tile=document.createElement('canvas'),screen=document.createElement('canvas');tile.width=18;tile.height=16;screen.width=128;screen.height=100;
+   const t=tile.getContext('2d');for(let y=1;y<15;y++)for(let x=1;x<17;x++){t.fillStyle=`rgb(${x*13},${y*15},${(x*y*17)%255})`;t.fillRect(x,y,1,1)}
+   const source=await new Promise(r=>tile.toBlob(r)),g=screen.getContext('2d');g.fillStyle='white';g.fillRect(0,0,128,100);g.drawImage(tile,41,28);
+   let bitmap=await createImageBitmap(screen),found=await matchElement(bitmap,source);bitmap.close();g.drawImage(tile,80,28);
+   bitmap=await createImageBitmap(screen);const ambiguous=await matchElement(bitmap,source);bitmap.close();return {found,ambiguous};
+  });assert.deepEqual(matching.found,{x:41,y:28,w:18,h:16,method:'match'});assert.equal(matching.ambiguous,null,'repeated matches are not falsely assigned');
+  await p.getByRole('button',{name:'选中元素 Element 1',exact:true}).click();assert.match(await id('run').innerText(),/生成选中元素/);
+  await id('run').click();await p.waitForFunction(()=>document.querySelectorAll('#eng-results [data-task] img').length===2,null,{timeout:60000});
+  assert.equal(requests.length,2);assert.notEqual(requests[1].designMode,'asset-sheet','preview selection generates one real element');
+  await id('page-manage').click();await id('art-generated').click();await p.waitForFunction(()=>document.querySelectorAll('#eng-generated-list article').length===2&&document.querySelectorAll('#eng-generated-list article>button').length===2);
+  assert.equal(await p.locator('#eng-generated-list article').count(),2,'art library includes both single and split results');
+  await p.locator('#eng-generated-list article>button').first().click();await p.waitForFunction(()=>!document.querySelector('#eng-generated').open);
+  await id('art-filter').selectOption('changed');assert.equal(await p.locator('#eng-art-grid>button').count(),1);
+  await id('art-close').click();await id('page-deselect').click();assert.match(await id('run').innerText(),/开始生成/);assert.deepEqual(errors,[]);
+  await p.screenshot({path:path.join(project,'passed.png')});console.log('PASS visible entry at 3 widths, preview selection, manual region persistence, one job / four crops, art result filter + single apply + undo, original zoom, colors/dimensions/alpha, reload/export, conflict protection, geometry/source rejection');
  }catch(error){await p.screenshot({path:path.join(project,'failure.png')});console.error('Fixture',project,'errors',errors,'status',await id('sheet-status').textContent());throw error}
  finally{await browser.close()}
 }

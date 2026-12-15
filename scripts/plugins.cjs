@@ -12,7 +12,7 @@ const plugins=[
   ['cocos','Cocos Creator','Prefab、Scene、Fire 和图片引用','workstation-import',
     ['public/plugins/cocos.js','public/plugins/layout.js','public/engine-model.js']],
   ['zip','工程 ZIP','导入与按原路径导出改动','workstation-import',
-    ['public/vendor/fflate.js','public/vendor/fflate.LICENSE','public/engines.js']],
+    ['public/vendor/fflate.js','public/vendor/fflate.LICENSE','public/engines.js','public/preview-elements.js','public/generated-assets.js']],
   ['codex','本机 Codex','参考图、批量生图和任务队列','workstation-art',
     ['codex-rpc.cjs','codex-bridge-service.cjs','psd-generation-policy.js','public/batch-plan.js','public/studio.js','public/element-sheet.js']],
   ['refine','局部精修','矩形、套索与选区合成','workstation-art',

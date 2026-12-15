@@ -187,5 +187,5 @@ export function elementSheetTools({$,owner,actions,current,context,readOriginal,
   if(!cell?.result||metadata(cell)?.source!==ctx().identity||$('sheet').open)return;
   watch=null;review(cell).catch(error=>{if(current())notify('自动拆分未完成 · '+error.message,true)});
  }
- return {open,review,refresh,dispose(){disposed=true;ticket++;cache.clear();clear();if($('sheet').open)$('sheet').close()}};
+ return {open,review,refresh,parts:cell=>ensure(cell,true),dispose(){disposed=true;ticket++;cache.clear();clear();if($('sheet').open)$('sheet').close()}};
 }
