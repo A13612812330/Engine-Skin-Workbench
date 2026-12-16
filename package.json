@@ -11,6 +11,6 @@
     "build": "node scripts/workstation.cjs build --project-dir workspace",
     "doctor": "node scripts/workstation.cjs doctor",
     "deps": "node scripts/setup-deps.cjs --project-dir workspace",
-    "test": "node --test tests/workbench.test.cjs"
+    "test": "node --test tests/workbench.test.cjs tests/task-service.test.cjs"
   }
 }

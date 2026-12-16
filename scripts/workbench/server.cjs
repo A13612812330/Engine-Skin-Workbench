@@ -19,12 +19,14 @@ const api=/^\/api\/codex\/(?:hello|connect|jobs(?:\/psd-run-[a-f0-9]{24}(?:\/can
 const status=(res,code,value)=>{res.writeHead(code,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(value))};
 const player=require("./play.cjs")(status);
 const intake=require("./intake.cjs")(status);
+const tasks=require('./task-service.cjs')(status);
 const server=http.createServer((req,res)=>{
   const hosts=[`127.0.0.1:${port}`,`localhost:${port}`],origin=req.headers.origin;
   if(!hosts.includes(req.headers.host)||(origin&&origin!==`http://${req.headers.host}`))return status(res,403,{error:'仅开放本机工作台'});
   const url=new URL(req.url,'http://localhost'),pathname=url.pathname;
   if(req.method==='GET'&&pathname==='/api/health')return status(res,200,{app:'engine-skin-workbench',port,instance:identity(path.dirname(__dirname)),session:!!manifest});
   if(req.method==='GET'&&pathname==='/api/plugins')return status(res,200,inventory());
+  if(pathname==='/api/tasks'||pathname.startsWith('/api/tasks/')){tasks.handle(req,res,url).catch(()=>{if(!res.headersSent)status(res,500,{error:'任务服务异常'})});return}
   if(req.method==='GET'&&pathname==='/api/local-demo'){
     if(req.headers['sec-fetch-site']!=='same-origin'||url.search)return status(res,403,{error:'只允许工作台读取本机演示'});
     const config=path.join(__dirname,'..','local-demo.json');
@@ -77,4 +79,4 @@ server.listen(port,'127.0.0.1',()=>{
   }
 });
 server.on('error',error=>{console.error(error.message);process.exitCode=1});
-for(const signal of ['SIGINT','SIGTERM'])process.once(signal,async()=>{bridge.close();await player.close();await intake.close();server.close(()=>process.exit(0))});
+for(const signal of ['SIGINT','SIGTERM'])process.once(signal,async()=>{tasks.close();bridge.close();await player.close();await intake.close();server.close(()=>process.exit(0))});

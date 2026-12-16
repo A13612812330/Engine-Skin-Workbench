@@ -14,7 +14,7 @@ function install(){
     'D:/Codex/projects/engine-skin-workbench-project':path.join(os.homedir(),'engine-skin-workbench-project');
   const project=path.resolve(process.argv.slice(2).find(x=>x!=='--no-browser')||root);
   const packageFiles=['SKILL.md','agents/openai.yaml','安装并搭建.cmd','scripts/install.cjs',
-    'README.md','docs/workbench.png','LICENSE','THIRD_PARTY_NOTICES.md','references/runbook.md','references/adapters.md',
+    'README.md','docs/workbench.png','LICENSE','THIRD_PARTY_NOTICES.md','references/runbook.md','references/adapters.md','references/deep-collection.md','references/task-workflows.md',
     ...skills.map(name=>'assets/skills/'+name+'.md'),...bundled.map(name=>'scripts/'+name)];
   const pending=[];
   for(const file of packageFiles){

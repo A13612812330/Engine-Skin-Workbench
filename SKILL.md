@@ -15,7 +15,7 @@ description: 搭建、迁移或打开 Engine Skin Workbench HTML 多引擎换皮
 node "<技能目录>/scripts/workstation.cjs" setup --project-dir "<项目目录>" --open no
 ```
 
-setup 生成 HTML、本机 API、三个项目技能及九个插件，并返回实际地址和诊断。默认从 4307 起查找可用端口，使用返回的 URL。`--open yes` 打开浏览器；仅生成将 setup 改为 build。后续在生成目录执行 `node workstation.cjs open --open no` 或双击「启动工作台.cmd」。不同文件会保留并停止，用 `--out-dir` 建独立副本。
+setup 生成 HTML、本机 API、四个项目技能及九个插件，并返回实际地址和诊断。默认从 4307 起查找可用端口，使用返回的 URL。`--open yes` 打开浏览器；仅生成将 setup 改为 build。后续在生成目录执行 `node workstation.cjs open --open no` 或双击「启动工作台.cmd」。不同文件会保留并停止，用 `--out-dir` 建独立副本。
 
 安装本技能可运行 Windows「安装并搭建.cmd」，或 `node scripts/install.cjs "<项目目录>" --no-browser`。安装到 CODEX_HOME/skills/engine-skin-workbench；默认 CODEX_HOME 为用户主目录下 .codex。勿覆盖已有不同版本。
 
@@ -33,6 +33,9 @@ setup 生成 HTML、本机 API、三个项目技能及九个插件，并返回�
 - [workstation-import](assets/skills/workstation-import.md)：导入、预览、来源映射和副本导出。
 - [workstation-art](assets/skills/workstation-art.md)：参考图、全局生成、批量应用和精修。
 - [workstation-layers](assets/skills/workstation-layers.md)：图层、属性、状态、保存和撤销。
+- [workstation-task](assets/skills/workstation-task.md)：三类换皮/复刻任务、本机逆向技能连接、来源副本、只读分析和独立开发。
+
+页面顶部选择简单换皮、微调换皮或复刻，再打开「任务与逆向技能」。实际检测 Codex 的 skills/list 和 MCP 工具；准备任务生成来源快照、映射与未验证的验收清单，随后可按按钮运行只读逆向分析和副本开发。简单换皮保持尺寸与玩法；微调允许独立图改尺寸并登记布局、碰撞、动画待适配项；复刻按证据和数值映射建立新工程。浏览器尚未导出的修改不自动合入目录来源。运行任务使用文字模型额度，不自动提交生图；具体边界见[三类任务流程](references/task-workflows.md)。
 
 精修直接在主画布矩形或套索圈选，图层与属性保持显示，返回生图模式移除覆盖层。布局精修使用完整主画布原尺寸坐标。全局生成默认保留修改、同图去重，分批提交并支持暂停、刷新恢复和批量撤销。
 

@@ -2,6 +2,7 @@ import {playPanel,setupPlay} from './play.js';
 import {sheetDialogs,elementSheetTools} from './element-sheet.js';
 import {generatedDialog,generatedAssets} from './generated-assets.js';
 import {previewElements} from './preview-elements.js';
+import {taskPanel,taskCenter} from './task-center.js';
 import {assetTools,assetDialogs,foldAssets} from './asset-tools.js';
 import {readWorkspace,storeWorkspace} from './storage.js';
 import {layoutBridge} from './editor/layout-bridge.js';
@@ -22,6 +23,7 @@ const layout=`<header class="sv-top">
  <div class="sv-import"><button id="eng-demo">示例工程</button><button id="eng-link">链接导入</button><button id="eng-zip" title="文件 / ZIP / APK、文件夹或链接">导入项目</button><button id="eng-folder">导入文件夹</button><button id="eng-intake-open">本机解析</button></div>
  <button id="eng-connection" title="查看本机 Codex 生图设置">生图接口</button>
 </header>
+${taskPanel}
 ${assetDialogs}
 ${sheetDialogs}
 ${generatedDialog}
@@ -40,7 +42,7 @@ ${generatedDialog}
   <button id="eng-art-generated" disabled>选择生成结果并替换</button><button id="eng-art-original" disabled>放大原始素材</button>
   <input type="file" accept="image/png" hidden id="eng-art-file">
   <details><summary>替换路径与帧名</summary><pre id="eng-art-targets"></pre></details>
-  <small>整张贴图按原尺寸替换。图集和 Spine 贴图需保留排版及透明区域。导出仅含改图，不修改线上游戏。</small></aside></div>
+  <small>简单换皮保持原尺寸；微调换皮可改独立图片尺寸，变更登记到任务映射，仍需适配布局。图集和 Spine 贴图需保留排版及透明区域。导出不修改线上游戏。</small></aside></div>
   <footer><span id="eng-art-status" role="status"></span><button id="eng-art-prev">上一页</button><button id="eng-art-next">下一页</button></footer>
 </dialog>
 <dialog id="eng-batch" aria-labelledby="eng-batch-title">
@@ -164,7 +166,7 @@ export async function enginePage(host,owner,actions){
   const defaults=()=>({prompt:'保留布局、文字、轮廓与透明区域，将画面调整为细腻的手绘冒险风格，统一光影与材质。',guides:[],count:1,history:[],tab:'layouts',query:'',chosen:[]});
   const state=views.get(owner)||defaults();
   views.set(owner,state);
-  let assetSuite=null,sheetSuite=null,generatedSuite=null,elementOverlay=null,selectedElement=null;
+  let taskSuite=null,assetSuite=null,sheetSuite=null,generatedSuite=null,elementOverlay=null,selectedElement=null;
   let view,seq=0,busy=false,tool='pointer',regions=[],drag=null,zoom=1,layerIndex=-1,showAll=false,showHistory=false;
   let matches=[],target,overlay,observer,frame,painting=0;
   const current=()=>active?.owner===owner&&active.detach===detach;
@@ -172,7 +174,7 @@ export async function enginePage(host,owner,actions){
   function url(blob){if(!links.has(blob))links.set(blob,URL.createObjectURL(blob));return links.get(blob)}
   function clearUrls(){for(const src of links.values())URL.revokeObjectURL(src);links.clear()}
   let detachPlay;
-  function detach(){host.querySelectorAll('.eng-refine-overlay').forEach(node=>node.remove());elementOverlay?.dispose();generatedSuite?.dispose();sheetSuite?.dispose();assetSuite?.dispose();if(batch.open)batch.close();for(const src of batchUrls.splice(0))URL.revokeObjectURL(src);detachPlay?.();releaseArtUrls();bridge.dispose();seq++;painting++;observer?.disconnect();clearUrls()}
+  function detach(){taskSuite?.dispose();host.querySelectorAll('.eng-refine-overlay').forEach(node=>node.remove());elementOverlay?.dispose();generatedSuite?.dispose();sheetSuite?.dispose();assetSuite?.dispose();if(batch.open)batch.close();for(const src of batchUrls.splice(0))URL.revokeObjectURL(src);detachPlay?.();releaseArtUrls();bridge.dispose();seq++;painting++;observer?.disconnect();clearUrls()}
   function message(text,bad=false){
     if(!current())return;
     const notice=$('notice');
@@ -189,6 +191,7 @@ export async function enginePage(host,owner,actions){
   function button(name,fn){const btn=el('button',name);btn.onclick=wrap(fn);return btn}
   function pressed(k,value){$(k).setAttribute('aria-pressed',String(value))}
   function refresh(){
+    taskSuite?.refresh();
     assetSuite?.refresh();
     sheetSuite?.refresh();
     if(selectedArt&&art.open){const n=generatedSuite?.candidates(selectedArt).length||0;$('art-generated').disabled=!n;$('art-generated').textContent='选择生成结果并替换'+(n?' · '+n+' 张':'')}
@@ -705,7 +708,7 @@ const art=$('art'), grid=$('art-grid'),pageSize=36;
   }
   async function applyArt(row,file){
     if(!row||artBusy)return;
-    const db=state.db,before=db.changes.get(row.key);
+    const db=state.db,before=db.changes.get(row.key);let sizeChange=null;
     artLock(true);
     try{
       if(file){
@@ -718,19 +721,26 @@ const art=$('art'), grid=$('art-grid'),pageSize=36;
         await origin.decode();
         const bitmap=await createImageBitmap(file);
         try{
-          if(bitmap.width!==origin.naturalWidth||bitmap.height!==origin.naturalHeight)
-            throw Error('需要同尺寸图片 '+origin.naturalWidth+' × '+origin.naturalHeight+' px');
+          sizeChange=[[origin.naturalWidth,origin.naturalHeight],[bitmap.width,bitmap.height]];
+          if(bitmap.width*bitmap.height>20000000)throw Error('图片像素过大，请缩小后重试');
+          if(bitmap.width!==origin.naturalWidth||bitmap.height!==origin.naturalHeight){
+            if(taskSuite.mode()==='skin')throw Error('简单换皮需要同尺寸图片 '+origin.naturalWidth+' × '+origin.naturalHeight+' px；需要改尺寸时选择微调换皮');
+            if(row.frames.length||db.atlas.sheets.has(row.key)||db.atlas.sprites.has(row.key))throw Error('图集改尺寸需要在工程副本中同步调整切片和引用，请通过任务中心处理');
+            sizeChange=[[origin.naturalWidth,origin.naturalHeight],[bitmap.width,bitmap.height]];
+          }
         }finally{bitmap.close()}
         const blob=new Blob([await file.arrayBuffer()],{type:'image/'+(row.format==='jpg'?'jpeg':row.format)});
         db.changes.set(row.key,blob);
       }else db.changes.delete(row.key);
       try{await saveChanges()}
       catch(err){if(before)db.changes.set(row.key,before);else db.changes.delete(row.key);throw err}
+      if(sizeChange)await taskSuite.dimensionChange(row.key,...sizeChange);
+      else if(!file)await taskSuite.clearDimensionChange(row.key);
       if(view?.refs.includes(row.key)||state.path===row.key){
         await select(state.path,state.mode,state.chosen,-1,true);
       }
       list();artLock(false);redrawArt(row);
-      artStatus(file?'已保存替换 · 覆盖 '+row.paths.length+' 个发布路径':'已恢复原图');
+      artStatus(file?'已保存替换 · 覆盖 '+row.paths.length+' 个发布路径'+(taskSuite.mode()!=='skin'?' · 改尺寸项需检查布局、碰撞与动画':''):'已恢复原图');
     }catch(e){artStatus(e.message,true)}
     finally{artLock(false)}
   }
@@ -746,6 +756,7 @@ const art=$('art'), grid=$('art-grid'),pageSize=36;
       count++;
     }
     if(!count)throw Error('尚无图片替换');
+    if(taskSuite.hasMetadata())entries['workstation.task.json']=new TextEncoder().encode(JSON.stringify(owner.taskWorkflow,null,2));
     actions.download(new Blob([fflate.zipSync(entries,{level:0})],{type:'application/zip'}),'H5-图片替换.zip');
     artStatus('已导出 '+count+' 张替换图 · '+Object.keys(entries).length+' 个发布路径');
   }
@@ -818,7 +829,7 @@ const art=$('art'), grid=$('art-grid'),pageSize=36;
   }
   click('catalog',async()=>{
     if(!catalog||!await keep())return;
-    const remote=!state.storageKey;
+    const remote=!state.storageKey&&catalog.rows.some(row=>!row.local);
     $('art-query').value=isOnline(state.path)?entryFor(state.path).uid:'';$('art-filter').value='';$('art-group').value='';offset=0;
     art.showModal();
     if(remote&&!catalog.accepted){
@@ -1083,6 +1094,7 @@ const art=$('art'), grid=$('art-grid'),pageSize=36;
       for(const {p} of sheet.regions)entries[p]=new Uint8Array(await changed(p).arrayBuffer());
     }
     const name=one?leaf(state.path)+'-修改.zip':'修改资源.zip';
+    if(taskSuite.hasMetadata())entries['workstation.task.json']=new TextEncoder().encode(JSON.stringify(owner.taskWorkflow,null,2));
     actions.download(new Blob([fflate.zipSync(entries,{level:0})],{type:'application/zip'}),name);
     message((Object.keys(entries).some(p=>state.db.atlas.sheets.has(p)||state.db.atlas.sprites.has(p))?'已导出图集衍生文件 ':'已按原路径导出 ')+Object.keys(entries).length+' 个文件');
   }
@@ -1294,12 +1306,19 @@ const pathKey='workstation-path:'+owner.id;
     await guarded(async()=>{
       const {canvas}=await paint(state.db,p),img=await createImageBitmap(file);
       try{
-        if(img.width!==canvas.width||img.height!==canvas.height)throw Error('需要同尺寸图片 '+canvas.width+' × '+canvas.height+' px');
+        const before=[canvas.width,canvas.height],after=[img.width,img.height],resized=before[0]!==after[0]||before[1]!==after[1];
+        if(img.width*img.height>20000000)throw Error('图片像素过大，请缩小后重试');
+        if(resized){
+          if(taskSuite.mode()==='skin')throw Error('简单换皮需要同尺寸图片 '+before.join(' × ')+' px；需要改尺寸时选择微调换皮');
+          if(state.db.atlas.sheets.has(p)||state.db.atlas.sprites.has(p))throw Error('图集改尺寸请通过任务中心同步适配切片和引用');
+          canvas.width=img.width;canvas.height=img.height;
+        }
         const g=canvas.getContext('2d');g.clearRect(0,0,canvas.width,canvas.height);g.drawImage(img,0,0);
         const type=/\.webp$/i.test(p)?'image/webp':/\.png$/i.test(p)?'image/png':'image/jpeg';
         const output=await new Promise(resolve=>canvas.toBlob(resolve,type,.98));
         if(output?.type!==type)throw Error('浏览器不支持原始图片格式');
         await modify(p,output,'已替换 '+leaf(p));
+        await taskSuite.dimensionChange(p,before,after);
       }finally{img.close()}
     });
   }
@@ -1359,6 +1378,7 @@ const pathKey='workstation-path:'+owner.id;
   }
   const assetContext=()=>({db:state.db,catalog,intake:state.intake,prompt:$('prompt').value,guides:state.guides.map((blob,i)=>({id:crypto.randomUUID(),blob,name:blob.name,number:i+1,enabled:true})),
     identity:state.storageKey||owner.id+':'+(state.source?.name||'')+':'+state.source?.files.size});
+  taskSuite=taskCenter({$,owner,actions,current,context:assetContext,notify:message});
   async function commitAssetChanges(changes,note){
       const db=state.db,previous=new Map(db.changes),oldBatch=state.lastBatch,entries=[];
       for(const [key,blob]of changes)entries.push({key,before:db.changes.get(key)||null,hash:await fingerprint(blob)});
