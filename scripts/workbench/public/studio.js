@@ -1,5 +1,5 @@
 import {enginePage} from './engines.js';
-import {loadAll,save,dataURL} from './storage.js';
+import {loadAll,save,dataURL,trashProject,restoreProject,purgeProject,isProjectActive} from './storage.js';
 import {canvas,png,bitmap,cropArea,localRegions,mergeGenerated,tracePolygon} from './pixels.js';
 const $=k=>document.getElementById(k),now=Date.now,id=()=>crypto.randomUUID();
 document.title='Engine Skin Workbench · '+location.port;
@@ -37,7 +37,7 @@ function renderGenerationProgress(run){
 function refreshRuns(owner){if(owner===project)enginePage($('engines'),project,engineActions)}
 function fresh(name='示例工程',workspaceKind='demo'){return {id:id(),name,workspaceKind,runs:[],workstation:true,updated:now()}}
 const projects=(await loadAll()).filter(p=>!p.deletedAt&&(p.workstation||p.runs?.some(r=>r.engine)));
-if(!projects.length){projects.push(fresh());await save(projects[0])}
+if(!projects.length){projects.push((await loadAll()).length?fresh('新项目','empty'):fresh());await save(projects[0])}
 let project=projects.find(p=>p.id===localStorage.getItem('workstation-active'))||projects[0];
 async function switchProject(p){
   if(!p||p===project)return;
@@ -83,14 +83,42 @@ const engineActions={
   download,openResult,currentRefineShape,
   saveState:owner=>persist(owner),
   projects:()=>projects,switchProject,
+  allProjects:()=>loadAll().then(items=>items.filter(p=>p.workstation||p.runs?.some(r=>r.engine))),
+  async manageProject(p,operation){
+    const live=projects.find(item=>item.id===p.id)||p;
+    if(operation==='trash'){
+      if(live.runs.some(r=>putting.has(r)||r.cells.some(c=>c.bridge&&!terminal.has(c.state))))throw Error('项目还有生成任务，请先在生成队列中取消或等待完成，再删除。');
+      const response=await fetch('/api/tasks?projectId='+encodeURIComponent(p.id),{headers:{'X-Workstation':'tasks-v1'}});
+      if(!response.ok)throw Error('无法确认任务状态，请恢复本机连接后再删除。');
+      const {jobs}=await response.json();
+      if(jobs.some(j=>['running','starting'].includes(j.state)))throw Error('项目正在分析或开发，请先在任务中心停止，再删除。');
+      const removed=await trashProject(p.id);if(!removed)throw Error('项目状态已变化，请重新打开项目管理。');
+      Object.assign(live,removed);
+      const index=projects.indexOf(live);if(index>=0)projects.splice(index,1);
+      if(live===project){
+        if(!projects.length){const next=fresh('新项目','empty');await save(next);projects.push(next)}
+        await switchProject(projects[0]);
+      }else refreshRuns(project);
+    }else if(operation==='restore'){
+      const restored=await restoreProject(p.id);if(!restored)throw Error('项目已恢复或已彻底删除。');
+      const base=restored.name.slice(0,52);let n=1;
+      while(projects.some(item=>item.name===restored.name))restored.name=base+'（恢复 '+n+++'）';
+      for(const run of restored.runs)if(run.sequential)run.paused=true;
+      await save(restored);projects.push(restored);refreshRuns(project);
+    }else if(operation==='purge'){
+      if(!await purgeProject(p.id))throw Error('请先将项目移入回收站。');
+    }
+  },
   async settings(p,name){
     const revised={...p,name,updated:now()};
     await save(revised);Object.assign(p,revised);refreshRuns(p);
   },
   async newProject(name,prepare,kind='empty'){
     const p=fresh(name,kind);
-    if(prepare)await prepare(p);
-    await save(p);projects.push(p);await switchProject(p);
+    await save(p);
+    try{if(prepare)await prepare(p);await save(p)}
+    catch(error){await trashProject(p.id);await purgeProject(p.id);throw error}
+    projects.push(p);await switchProject(p);
   },
   runActions,renderGenerationProgress,
   // Direct submissions stay in the resource editor and use the studio's own queue and pixel masks.
@@ -163,6 +191,7 @@ async function generationInput(before,area){
   return {input,preview,baseHash};
 }
 async function submit(owner,run,requested=run.cells){
+  if(owner.deletedAt||!await isProjectActive(owner.id))throw Error('项目已删除，不能提交生成任务');
   if(putting.has(run))return;
   putting.add(run);
   const eligible=cell=>cell&&!cell.result&&(!cell.bridge||terminal.has(cell.state));
@@ -217,6 +246,7 @@ function canRecoverRefine(run,cell){
   return run.refine&&cell.state==='failed'&&cell.error===previousRefineAspectError&&!checkedRefineFits.has(cell);
 }
 async function pollGeneration(owner){
+  if(owner.deletedAt||!await isProjectActive(owner.id))return;
   const active=owner.runs.filter(r=>r.engine).flatMap(run=>run.cells.filter(c=>c.bridge&&!c.result&&(!terminal.has(c.state)||c.state==='completed'||canRecoverRefine(run,c))).map(cell=>[run,cell]));
   let changed=false;
   for(const [run,cell] of active){

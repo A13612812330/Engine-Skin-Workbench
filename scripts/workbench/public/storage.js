@@ -34,9 +34,25 @@ export function restoreProject(id){
     return restored;
   });
 }
-export function purgeProject(id){
+export async function purgeProject(id){
   // Keep only its identifier so a stale tab cannot write the deleted project back.
-  return update(id,current=>current?.deletedAt&&!current.purged?{id,purged:true}:undefined);
+  let previous;
+  const result=await update(id,current=>{if(current?.deletedAt){previous=current;return {id,purged:true}}});
+  if(result){
+    try{await clearProjectWorkspace(id)}catch(error){await update(id,()=>previous);throw error}
+    const prefix='workstation-path:'+id;
+    for(const key of Object.keys(localStorage))if(key===prefix||key===prefix+id||key.startsWith(prefix+id+':demo:'))localStorage.removeItem(key);
+    if(localStorage.getItem('workstation-active')===id)localStorage.removeItem('workstation-active');
+  }
+  return result;
+}
+export async function isProjectActive(id){
+  const db=await opened;
+  return new Promise((resolve,reject)=>{
+    const request=db.transaction('projects').objectStore('projects').get(id);
+    request.onsuccess=()=>resolve(!!request.result&&!request.result.deletedAt&&!request.result.purged);
+    request.onerror=()=>reject(request.error);
+  });
 }
 export async function wasPurged(id){
   const db=await opened;
@@ -94,6 +110,21 @@ export async function readWorkspace(id){
     tx.onabort=()=>reject(tx.error||Error('项目读取失败'));
   });
 }
+async function clearProjectWorkspace(id){
+  const db=await openWorkspace();
+  return new Promise((resolve,reject)=>{
+    const tx=db.transaction(['sources','edits'],'readwrite');
+    for(const name of ['sources','edits']){
+      const cursor=tx.objectStore(name).openCursor();
+      cursor.onsuccess=()=>{const c=cursor.result;if(!c)return;
+        const key=String(c.key);
+        if(key===id||key===id+':batch'||key.startsWith(id+':demo:'))c.delete();
+        c.continue();
+      };
+    }
+    tx.oncomplete=()=>resolve();tx.onabort=tx.onerror=()=>reject(tx.error||Error('项目资源清理失败，可重试彻底删除'));
+  });
+}
 export async function storeWorkspace(id,source,changes,lastBatch=undefined){
   const db=await openWorkspace();
   // A File from a folder may become unreadable when moved. Store a detached copy.
@@ -104,7 +135,9 @@ export async function storeWorkspace(id,source,changes,lastBatch=undefined){
     }
     source={...source,files:blobs};
   }
-  return new Promise((resolve,reject)=>{
+  const projectId=id.split(':demo:')[0];
+  if(!await isProjectActive(projectId))throw Error('项目已删除，请重新打开项目管理');
+  const result=await new Promise((resolve,reject)=>{
     const tx=db.transaction(['sources','edits'],'readwrite');
     tx.oncomplete=()=>resolve(source);
     tx.onabort=()=>reject(Error(tx.error?.name==='QuotaExceededError'?'本地存储空间不足，请先释放空间再试':'项目保存失败，请检查浏览器存储权限'));
@@ -114,4 +147,10 @@ export async function storeWorkspace(id,source,changes,lastBatch=undefined){
       if(lastBatch!==undefined)tx.objectStore('edits').put(lastBatch,id+':batch');
     }catch(error){tx.abort();reject(error)}
   });
+  // Deletion and blob conversion use separate databases: recheck after commit.
+  if(!await isProjectActive(projectId)){
+    if(await wasPurged(projectId))await clearProjectWorkspace(projectId);
+    throw Error('项目已删除，本次修改未保存');
+  }
+  return result;
 }

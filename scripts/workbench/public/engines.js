@@ -19,7 +19,7 @@ const layout=`<header class="sv-top">
  <button class="sv-badge" id="eng-badge" title="查看识别依据">按需加载</button>
  <button id="eng-export" disabled>⇩ 导出所有修改过的资源</button>
  <label>项目 <select id="eng-projects" aria-label="项目"></select></label>
- <button id="eng-new">新建项目</button><button id="eng-settings">项目设置</button>
+ <button id="eng-new">新建项目</button><button id="eng-settings">项目设置</button><button id="eng-manage-projects">项目管理</button><button id="eng-guide-open">使用说明</button>
  <div class="sv-import"><button id="eng-demo">示例工程</button><button id="eng-link">链接导入</button><button id="eng-zip" title="文件 / ZIP / APK、文件夹或链接">导入项目</button><button id="eng-folder">导入文件夹</button><button id="eng-intake-open">本机解析</button></div>
  <button id="eng-connection" title="查看本机 Codex 生图设置">生图接口</button>
 </header>
@@ -60,6 +60,24 @@ ${generatedDialog}
  <button id="eng-batch-apply" class="sv-primary" disabled>确认批量替换</button></footer>
 </dialog>
 
+<dialog id="eng-project-manager" aria-labelledby="eng-manager-title">
+ <header><h2 id="eng-manager-title">项目管理</h2><button id="eng-manager-close">关闭</button></header>
+ <p>项目保存在当前浏览器的此地址。移入回收站后可以恢复；原始游戏目录、本机解析结果和任务副本保留在磁盘。</p>
+ <div class="sv-row"><input type="search" id="eng-manager-query" placeholder="搜索项目名称" aria-label="搜索项目"><label><input type="checkbox" id="eng-manager-trash">查看回收站</label></div>
+ <p id="eng-manager-status" role="status"></p><section id="eng-manager-list"></section>
+ <form id="eng-manager-confirm" hidden><p id="eng-manager-warning"></p><label>输入完整项目名称确认彻底删除<input id="eng-manager-confirm-name" autocomplete="off" required></label><div class="sv-row"><button type="button" id="eng-manager-cancel">取消</button><button id="eng-manager-purge">彻底删除</button></div></form>
+</dialog>
+<dialog id="eng-guide" aria-labelledby="eng-guide-title">
+ <header><h2 id="eng-guide-title">工作台使用说明</h2><button id="eng-guide-close">关闭</button></header>
+ <ol><li><b>建立项目：</b>点击「新建项目」，再导入工程文件夹、ZIP 或图片。H5 链接、逆向发布包和引擎封装文件优先用「本机解析」。示例工程仅供体验。</li>
+ <li><b>选择任务：</b>简单换皮保持素材尺寸、玩法和数值；微调换皮可改独立图片尺寸及部分玩法，需要检查布局、碰撞和动画；复刻按证据及数值映射建立新工程。</li>
+ <li><b>查看与换图：</b>选择预览页，在画布点选元素，或打开「美术资源」。可以直接替换图片、选择生成结果，或在主画布框选精修。</li>
+ <li><b>批量生成：</b>「整页元素一次生成」将已映射元素拼成一张图，生成后拆分；「全局生图」按资源生成，可折叠同图。放大对照原图与成图后，再批量应用。</li>
+ <li><b>逆向与开发：</b>打开「任务与逆向技能」→ 检测技能连接 → 填本机来源目录和目标 → 准备副本 → 只读分析 → 副本开发 → 检查报告并下载。浏览器修改需先「重建导出副本」，解压后作为来源目录。</li>
+ <li><b>验收与交付：</b>用「换皮试玩」或「运行本地副本」验证，再导出资源或任务包。逐关、布局和玩法需要实际检查，模型完成不代表验收通过。</li></ol>
+ <p>「项目设置」用于改名；「项目管理」支持搜索、打开、改名、移入回收站、恢复和彻底删除。恢复后批量队列保持暂停，需要手动继续。</p>
+ <p>改动保存在当前浏览器与端口，建议及时导出。彻底删除仅清理该项目的浏览器数据；磁盘任务副本、解析记录需另行管理。生图和模型任务使用本机账号额度，由你点击提交。</p>
+</dialog>
 <dialog class="sv-project-dialog" id="eng-project-dialog" aria-labelledby="eng-project-title">
  <form id="eng-project-form">
   <h2 id="eng-project-title">新建项目</h2>
@@ -215,6 +233,7 @@ export async function enginePage(host,owner,actions){
     }
     $('project').textContent=(owner.workspaceKind||'demo')==='demo'&&['未命名项目','示例工程'].includes(owner.name)?state.name||owner.name:owner.name;
     $('project').title=$('project').textContent;
+    if(!state.db)$('name').textContent=owner.name;
     $('projects').title='项目保存在当前浏览器 · '+location.host;
     results();
   }
@@ -225,7 +244,7 @@ export async function enginePage(host,owner,actions){
     busy=value;
     host.querySelector('.eng-grid').inert=value;
     host.querySelector('.eng-grid').setAttribute('aria-busy',String(value));
-    for(const k of ['demo','folder','zip','link','export','projects','new','settings'])$(k).disabled=value;
+    for(const k of ['demo','folder','zip','link','export','projects','new','settings','manage-projects'])$(k).disabled=value;
     $('export').disabled=value||(!state.db?.changes.size&&!window.ExmlEditor?.hasUnsavedChanges);
   }
   async function guarded(work){
@@ -1266,6 +1285,53 @@ const pathKey='workstation-path:'+owner.id;
     };
     box.showModal();input.focus();input.select();
   }
+  let managerBusy=false,purgeTarget=null;
+  async function managerWork(work){
+    if(managerBusy)return;
+    managerBusy=true;$('manager-list').inert=true;$('manager-confirm').inert=true;
+    $('manager-status').textContent='正在处理…';
+    try{await work();if(current())await renderProjects()}
+    catch(error){if(current())$('manager-status').textContent=error.message}
+    finally{managerBusy=false;if(current()){$('manager-list').inert=false;$('manager-confirm').inert=false}}
+  }
+  async function renderProjects(){
+    const items=await actions.allProjects();if(!current())return;
+    const trash=$('manager-trash').checked,query=$('manager-query').value.trim().toLocaleLowerCase();
+    const list=$('manager-list');list.replaceChildren();
+    const filtered=items.filter(p=>!!p.deletedAt===trash&&p.name.toLocaleLowerCase().includes(query)).sort((a,b)=>(b.deletedAt||b.updated)-(a.deletedAt||a.updated));
+    $('manager-status').textContent=(trash?'回收站':'当前项目')+' · '+filtered.length+' 项';
+    for(const p of filtered){
+      const row=el('article');row.dataset.projectId=p.id;
+      const info=el('div'),title=el('b',p.name+(p.id===owner.id?' · 当前':''));
+      info.append(title,el('small',(trash?'删除于 ':'更新于 ')+new Date(p.deletedAt||p.updated).toLocaleString()+' · '+(p.runs?.length||0)+' 次生成记录'));row.append(info);
+      if(trash){
+        row.append(button('恢复',()=>managerWork(()=>actions.manageProject(p,'restore'))),button('彻底删除',()=>{
+          purgeTarget=p;$('manager-confirm-name').value='';$('manager-warning').textContent='将永久删除「'+p.name+'」的浏览器项目、源资源缓存、修改和生成记录，无法恢复。';$('manager-confirm').hidden=false;$('manager-confirm-name').focus();
+        }));
+      }else{
+        row.append(button('打开',async()=>{if(await keep()){$('project-manager').close();await actions.switchProject(actions.projects().find(item=>item.id===p.id))}}));
+        const name=el('input');name.value=p.name;name.maxLength=64;name.setAttribute('aria-label','重命名 '+p.name);
+        row.append(name,button('保存名称',()=>managerWork(async()=>{
+          const value=name.value.trim();if(!value)throw Error('请输入项目名称。');
+          if(actions.projects().some(item=>item.id!==p.id&&item.name===value))throw Error('项目名称已存在。');
+          await actions.settings(actions.projects().find(item=>item.id===p.id),value);
+        })),button('移入回收站',()=>managerWork(()=>actions.manageProject(p,'trash'))));
+      }
+      list.append(row);
+    }
+    if(!filtered.length)list.append(el('p',query?'没有匹配的项目':trash?'回收站为空':'暂无项目'));
+  }
+  click('manage-projects',async()=>{if(!await keep())return;$('manager-confirm').hidden=true;await renderProjects();$('project-manager').showModal()});
+  click('manager-close',()=>{if(!managerBusy)$('project-manager').close()});
+  $('project-manager').oncancel=e=>{if(managerBusy)e.preventDefault()};
+  $('manager-query').oninput=wrap(renderProjects);
+  $('manager-trash').onchange=wrap(async()=>{$('manager-confirm').hidden=true;await renderProjects()});
+  click('manager-cancel',()=>{$('manager-confirm').hidden=true;purgeTarget=null});
+  $('manager-confirm').onsubmit=e=>{e.preventDefault();managerWork(async()=>{
+    if(!purgeTarget||$('manager-confirm-name').value!==purgeTarget.name)throw Error('项目名称不一致，请输入完整名称。');
+    await actions.manageProject(purgeTarget,'purge');purgeTarget=null;$('manager-confirm').hidden=true;
+  })};
+  click('guide-open',()=>$('guide').showModal());click('guide-close',()=>$('guide').close());
   async function showExample(kind){
     if(!await keep())return;
     const match=(owner.workspaceKind||'demo')===kind?owner:actions.projects().find(p=>(p.workspaceKind||'demo')===kind);
@@ -1471,7 +1537,7 @@ const pathKey='workstation-path:'+owner.id;
   host.ondrop=wrap(async e=>{
     if(!e.dataTransfer.types.includes('Files'))return;
     e.preventDefault();
-    if(busy||$('project-dialog').open)return;
+    if(busy||host.querySelector('dialog[open]'))return;
     if($('import-dialog').open)$('import-dialog').close();
     const files=Array.from(e.dataTransfer.files);
     const entries=Array.from(e.dataTransfer.items,i=>i.webkitGetAsEntry?.()).filter(Boolean);

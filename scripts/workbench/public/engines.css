@@ -362,3 +362,11 @@ body.skin-mode{padding:0;margin:0;background:#101722;overflow:hidden}
 @media(max-width:700px){.task-strip{padding:8px 12px;flex-wrap:wrap}.task-strip span{order:3;flex-basis:100%}.task-cards,.task-fields{grid-template-columns:1fr}.task-steps{display:block}}
 #eng-sheet-review-options{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
 #eng-sheet-review-options[hidden]{display:none}
+#eng-project-manager,#eng-guide{width:min(1000px,94vw);max-height:88dvh;overflow:auto;padding:24px}
+#eng-project-manager header,#eng-guide header{display:flex;align-items:center;justify-content:space-between;gap:16px}
+#eng-project-manager p,#eng-guide p,#eng-guide li{line-height:1.8;color:#b8c7d9}#eng-guide li{margin:14px 0}
+#eng-manager-list article{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:16px 0;border-bottom:1px solid #334155}
+#eng-manager-list article>div{flex:1;min-width:180px;overflow-wrap:anywhere}#eng-manager-list small{display:block;margin-top:6px;color:#9bacc1}
+#eng-manager-list input{width:180px}#eng-manager-query{max-width:420px}#eng-manager-confirm{padding:16px;border:1px solid #bd635b;margin-top:18px}#eng-manager-confirm[hidden]{display:none}
+#eng-manager-confirm input{display:block;margin:12px 0}#eng-manager-status{min-height:24px}
+#eng-project-manager,#eng-guide{background:#181f2a;border:1px solid #465369;border-radius:14px;color:#e6edf5}
